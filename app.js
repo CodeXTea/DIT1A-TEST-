@@ -26,6 +26,7 @@ const $$ = s => [...document.querySelectorAll(s)];
 const USER_DOMAIN = "dit-study-test.firebaseapp.com";
 
 let current = null;
+let registrationInProgress = false;
 let authMode = "login";
 let page = "dashboard";
 let contentFilter = { q: "", sort: "newest" };
@@ -132,17 +133,26 @@ $("#authForm").onsubmit = async e => {
       if (existing.exists()) return toast("Username already exists. Choose another one.");
 
       await setPersistence(auth, browserLocalPersistence);
-      const credential = await createUserWithEmailAndPassword(auth, email, password);
+      registrationInProgress = true;
       try {
-        await setDoc(usernameRef, { username, uid: credential.user.uid });
+        const credential = await createUserWithEmailAndPassword(auth, email, password);
+        // Create the profile and username mapping before allowing the auth observer
+        // to load the dashboard. This avoids a race where loadProfile creates the
+        // profile first and the registration flow then attempts a forbidden update.
         await setDoc(doc(db, "users", credential.user.uid), {
           displayName: username, username, createdAt: serverTimestamp()
         });
+        await setDoc(usernameRef, { username, uid: credential.user.uid });
+        await signOut(auth);
+        registrationInProgress = false;
+        setAuthMode("login");
+        $("#authForm").reset();
+        $("#authUsername").value = username;
+        toast("Account created successfully. Please log in.");
       } catch (err) {
-        await credential.user.delete();
+        registrationInProgress = false;
         throw err;
       }
-      toast("Account created successfully. Welcome!");
     } else {
       const usernameRef = await getDoc(doc(db, "usernames", key));
       if (!usernameRef.exists()) return toast("Username not found. Please check your spelling.");
@@ -180,6 +190,9 @@ async function loadProfile(user) {
 }
 
 onAuthStateChanged(auth, async user => {
+  // Registration writes the Firestore profile and username mapping first;
+  // do not route a newly-created account to Dashboard mid-registration.
+  if (registrationInProgress) return;
   if (!user) {
     current = null;
     $("#appView").classList.add("hidden");
