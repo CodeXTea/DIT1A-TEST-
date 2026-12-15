@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090d1c">
+  <title>DIT STUDY [TEST]</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="authView" class="auth-wrap">
+    <section class="auth-card">
+      <div class="brand">DIT STUDY <span>[TEST]</span></div>
+      <p class="muted" data-i18n="tagline">Your student space. Learn, share and grow.</p>
+      <div class="auth-tabs">
+        <button class="tab active" id="loginTab" type="button">Login</button>
+        <button class="tab" id="registerTab" type="button">Register</button>
+      </div>
+      <form id="authForm">
+        <label for="authUsername" data-i18n="username">Username</label>
+        <input id="authUsername" autocomplete="username" required maxlength="24" placeholder="Enter username">
+        <label for="authPassword" data-i18n="password">Password</label>
+        <input id="authPassword" type="password" autocomplete="current-password" required minlength="4" placeholder="Enter password">
+        <div class="auth-options" id="rememberRow">
+          <label class="check"><input id="rememberMe" type="checkbox" checked> <span data-i18n="remember">Remember me</span></label>
+          <button type="button" class="text-btn" id="forgotBtn" data-i18n="forgot">Forgot password?</button>
+        </div>
+        <button class="primary full" id="authSubmit" type="submit">Login</button>
+      </form>
+      <p class="auth-hint" id="authHint">New here? Register with a username and password.</p>
+      <p class="tiny muted">Demo version · Data stays in this browser only</p>
+    </section>
+  </div>
+
+  <div id="appView" class="app hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="side-brand">DIT STUDY <span>[TEST]</span></div>
+      <div class="side-label">STUDENT HUB</div>
+      <nav id="mainNav">
+        <button class="nav-item active" data-page="dashboard"><span>⌂</span><b data-i18n="dashboard">Dashboard</b></button>
+        <button class="nav-item" data-page="homework"><span>▤</span><b data-i18n="homework">Homework</b></button>
+        <button class="nav-item" data-page="notes"><span>▧</span><b data-i18n="notes">Notes</b></button>
+        <button class="nav-item" data-page="resources"><span>↗</span><b data-i18n="resources">Resources</b></button>
+      </nav>
+      <div class="sidebar-bottom"><span class="status-dot"></span> Local demo mode</div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn mobile-menu" id="menuBtn" aria-label="Open menu">☰</button>
+        <div class="top-title" id="topTitle">Dashboard</div>
+        <div class="top-actions">
+          <button class="icon-btn" id="themeBtn" title="Toggle theme">☼</button>
+          <button class="icon-btn" id="langBtn" title="Change language">BM</button>
+          <button class="icon-btn bell" id="notificationBtn" title="Notifications">♧<i id="notifDot"></i></button>
+          <div class="profile-wrap">
+            <button class="avatar" id="avatarBtn" aria-label="Profile menu">A</button>
+            <div class="dropdown hidden" id="profileMenu">
+              <button id="profileAction">Profile</button>
+              <button id="settingsAction">Account Settings</button>
+              <button id="adminAction" class="hidden">Admin Dashboard</button>
+              <button id="logoutBtn" class="danger-text">Logout</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <section id="pageContent" class="content"></section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <section class="modal" id="modal">
+      <div class="modal-head"><h2 id="modalTitle">Details</h2><button class="icon-btn" id="modalClose">×</button></div>
+      <div id="modalBody"></div>
+    </section>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
