@@ -1,56 +1,468 @@
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const DBKEY='ditStudyTest_v1';
-let db=JSON.parse(localStorage.getItem(DBKEY)||'null')||{users:[],items:[],notifications:[],bookmarks:[],categories:[],settings:{theme:'dark',lang:'en',sound:false},adminSetup:false};
-let current=null,authMode='login',page='dashboard',contentFilter={q:'',category:'all',sort:'newest',view:'grid',p:1};
-const translations={
- en:{tagline:'Your student space. Learn, share and grow.',username:'Username',password:'Password',remember:'Remember me',forgot:'Forgot password?',dashboard:'Dashboard',homework:'Homework',notes:'Notes',resources:'Resources',welcome:'Welcome to DIT STUDENT HUB',quick:'Quick access',welcomeText:'Your learning space is ready. Choose where you want to start.',emptyTitle:'Nothing here yet',emptyText:'This space is empty. New content will appear here when it is shared.',search:'Search title or subject...',category:'Category',all:'All categories',newest:'Newest first',oldest:'Oldest first',az:'A–Z',add:'Create new',title:'Title',description:'Description',visibility:'Visibility',public:'Public',private:'Private',save:'Save',cancel:'Cancel',profile:'Profile',settings:'Account Settings',logout:'Logout',admin:'Admin Dashboard',notifications:'Notifications',leaderboard:'Leaderboard',noNotif:'No notifications yet.',date:'Malaysia time',login:'Login',register:'Register'},
- bm:{tagline:'Ruang pembelajaran anda. Belajar, kongsi dan maju.',username:'Nama pengguna',password:'Kata laluan',remember:'Ingat saya',forgot:'Lupa kata laluan?',dashboard:'Dashboard',homework:'Kerja Rumah',notes:'Nota',resources:'Sumber',welcome:'Selamat datang ke DIT STUDENT HUB',quick:'Akses pantas',welcomeText:'Ruang pembelajaran anda sudah sedia. Pilih bahagian untuk bermula.',emptyTitle:'Belum ada kandungan',emptyText:'Ruang ini masih kosong. Kandungan akan muncul apabila dikongsi.',search:'Cari tajuk atau subjek...',category:'Kategori',all:'Semua kategori',newest:'Terbaharu',oldest:'Terlama',az:'A–Z',add:'Cipta baharu',title:'Tajuk',description:'Penerangan',visibility:'Privasi',public:'Public',private:'Private',save:'Simpan',cancel:'Batal',profile:'Profil',settings:'Tetapan Akaun',logout:'Log keluar',admin:'Admin Dashboard',notifications:'Notifikasi',leaderboard:'Leaderboard',noNotif:'Belum ada notifikasi.',date:'Waktu Malaysia',login:'Log masuk',register:'Daftar'}
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import {
+  getAuth, setPersistence, browserLocalPersistence, browserSessionPersistence,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged,
+  signOut, updatePassword
+} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import {
+  getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
+  getDocs, query, where, orderBy, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyB9b5gKyo7USe2Gr0P6ED7m0To3YZJNJc0",
+  authDomain: "dit-study-test.firebaseapp.com",
+  projectId: "dit-study-test",
+  storageBucket: "dit-study-test.firebasestorage.app",
+  messagingSenderId: "467048384053",
+  appId: "1:467048384053:web:c7c3da0bcb62e236d0d37c"
 };
-function t(k){return (translations[db.settings.lang]||translations.en)[k]||k}
-function persist(){localStorage.setItem(DBKEY,JSON.stringify(db))}
-function toast(msg){let el=$('#toast');el.textContent=msg;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2400)}
-function safe(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function setAuthMode(mode){authMode=mode;$('#loginTab').classList.toggle('active',mode==='login');$('#registerTab').classList.toggle('active',mode==='register');$('#authSubmit').textContent=t(mode);$('#rememberRow').classList.toggle('hidden',mode!=='login');$('#authHint').textContent=mode==='login'?'New here? Register with a username and password.':'Already have an account? Choose Login.';$('#authPassword').autocomplete=mode==='login'?'current-password':'new-password'}
-$('#loginTab').onclick=()=>setAuthMode('login');$('#registerTab').onclick=()=>setAuthMode('register');
-$('#authForm').onsubmit=e=>{e.preventDefault();let username=$('#authUsername').value.trim(),password=$('#authPassword').value;if(username.length<3||password.length<4)return toast('Username needs 3+ characters and password 4+ characters.');
- if(authMode==='register'){if(db.users.some(u=>u.username.toLowerCase()===username.toLowerCase()))return toast('Username already exists.');let user={username,password,role:'student',created:Date.now()};db.users.push(user);persist();current=user;enterApp();toast('Account created. Welcome!')}
- else{let user=db.users.find(u=>u.username.toLowerCase()===username.toLowerCase()&&u.password===password);if(!user)return toast('Incorrect username or password.');current=user;enterApp()}};
-$('#forgotBtn').onclick=()=>{let name=prompt('Enter your username. In this local demo, password reset is handled by the local Admin account.');if(!name)return;let u=db.users.find(x=>x.username.toLowerCase()===name.toLowerCase());toast(u?'Ask the local Admin to reset this account.':'Username not found.')};
-function enterApp(){ $('#authView').classList.add('hidden');$('#appView').classList.remove('hidden');$('#avatarBtn').textContent=current.username[0].toUpperCase();$('#adminAction').classList.toggle('hidden',current.role!=='admin');render(); }
-function logout(){current=null;$('#appView').classList.add('hidden');$('#authView').classList.remove('hidden');$('#profileMenu').classList.add('hidden');$('#authForm').reset();setAuthMode('login')}
-$('#logoutBtn').onclick=logout;$('#avatarBtn').onclick=()=>$('#profileMenu').classList.toggle('hidden');document.addEventListener('click',e=>{if(!e.target.closest('.profile-wrap'))$('#profileMenu').classList.add('hidden')});
-$('#menuBtn').onclick=()=>$('#sidebar').classList.toggle('open');
-$('#themeBtn').onclick=()=>{db.settings.theme=db.settings.theme==='dark'?'light':'dark';persist();applyTheme()};
-$('#langBtn').onclick=()=>{db.settings.lang=db.settings.lang==='en'?'bm':'en';persist();$('#langBtn').textContent=db.settings.lang==='en'?'BM':'EN';render()};
-function applyTheme(){document.body.classList.toggle('light',db.settings.theme==='light')}
-function go(p){page=p;contentFilter={q:'',category:'all',sort:'newest',view:'grid',p:1};$('#sidebar').classList.remove('open');render()}
-$$('.nav-item').forEach(b=>b.onclick=()=>go(b.dataset.page));
-$('#profileAction').onclick=()=>openProfile();$('#settingsAction').onclick=()=>openSettings();$('#adminAction').onclick=()=>openAdmin();$('#notificationBtn').onclick=()=>openNotifications();
-function render(){applyTheme();$('#langBtn').textContent=db.settings.lang==='en'?'BM':'EN';$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$('#topTitle').textContent=t(page);if(page==='dashboard')renderDashboard();else if(['homework','notes','resources'].includes(page))renderItems();else if(page==='leaderboard')renderLeaderboard();else if(page==='admin')renderAdminPage();else renderDashboard();$('#notifDot').classList.toggle('hidden',!db.notifications.some(n=>!n.read&&n.to===current.username))}
-function renderDashboard(){let d=new Date();$('#pageContent').innerHTML=`<div class="welcome"><div class="eyebrow">DIT STUDENT HUB</div><h1>${t('welcome')}, ${safe(current.username)}.</h1><p>${t('welcomeText')}</p><div class="clockline"><span>◷</span><span id="clock"></span><span>· ${t('date')}</span></div></div><h2 style="font-size:17px;margin:28px 0 14px">${t('quick')}</h2><div class="quick-grid"><div class="quick-card" data-go="homework"><div class="quick-icon">▤</div><h3>${t('homework')}</h3><p>Open shared homework and assignments.</p></div><div class="quick-card" data-go="notes"><div class="quick-icon">▧</div><h3>${t('notes')}</h3><p>Write, upload and browse study notes.</p></div><div class="quick-card" data-go="resources"><div class="quick-icon">↗</div><h3>${t('resources')}</h3><p>Explore useful learning materials.</p></div></div><div style="margin-top:18px"><button class="secondary" id="leaderboardLink">${t('leaderboard')} →</button></div>`;$$('[data-go]').forEach(el=>el.onclick=()=>go(el.dataset.go));$('#leaderboardLink').onclick=()=>go('leaderboard');updateClock();clearInterval(window.clockTimer);window.clockTimer=setInterval(updateClock,1000)}
-function updateClock(){let el=$('#clock');if(el)el.textContent=new Intl.DateTimeFormat('en-MY',{timeZone:'Asia/Kuala_Lumpur',dateStyle:'full',timeStyle:'medium'}).format(new Date())}
-function getVisibleItems(type){return db.items.filter(i=>i.type===type&&(i.visibility==='public'||i.owner===current.username||current.role==='admin'))}
-function renderItems(){let type=page;let items=getVisibleItems(type);let cats=[...new Set(db.categories.filter(c=>c.trim()))];let q=contentFilter.q.toLowerCase();items=items.filter(i=>(i.title+' '+(i.subject||'')+' '+(i.description||'')).toLowerCase().includes(q));if(contentFilter.category!=='all')items=items.filter(i=>i.category===contentFilter.category);items.sort((a,b)=>contentFilter.sort==='az'?a.title.localeCompare(b.title):contentFilter.sort==='oldest'?a.created-b.created:b.created-a.created);let per=10,total=Math.max(1,Math.ceil(items.length/per));let shown=items.slice((contentFilter.p-1)*per,contentFilter.p*per);
-$('#pageContent').innerHTML=`<div class="section-head"><h1>${t(type)}</h1><div class="toolbar"><input id="searchBox" placeholder="${t('search')}" value="${safe(contentFilter.q)}"><select id="categorySelect"><option value="all">${t('all')}</option>${cats.map(c=>`<option ${contentFilter.category===c?'selected':''}>${safe(c)}</option>`).join('')}</select><select id="sortSelect"><option value="newest">${t('newest')}</option><option value="oldest" ${contentFilter.sort==='oldest'?'selected':''}>${t('oldest')}</option><option value="az" ${contentFilter.sort==='az'?'selected':''}>${t('az')}</option></select><button class="primary" id="addItem">＋ ${t('add')}</button></div></div>${shown.length?`<div class="item-list">${shown.map(itemCard).join('')}</div><div class="pagination"><button class="secondary" id="prevPage" ${contentFilter.p===1?'disabled':''}>Previous</button><span style="padding:10px;color:var(--muted)">Page ${contentFilter.p} / ${total}</span><button class="secondary" id="nextPage" ${contentFilter.p>=total?'disabled':''}>Next</button></div>`:`<div class="empty"><strong>${t('emptyTitle')}</strong>${t('emptyText')}</div>`}`;
-$('#searchBox').oninput=e=>{contentFilter.q=e.target.value;contentFilter.p=1;renderItems()};$('#categorySelect').onchange=e=>{contentFilter.category=e.target.value;contentFilter.p=1;renderItems()};$('#sortSelect').onchange=e=>{contentFilter.sort=e.target.value;renderItems()};$('#addItem').onclick=()=>openItemEditor();if($('#prevPage'))$('#prevPage').onclick=()=>{contentFilter.p--;renderItems()};if($('#nextPage'))$('#nextPage').onclick=()=>{contentFilter.p++;renderItems()};$$('[data-like]').forEach(b=>b.onclick=()=>likeItem(b.dataset.like));$$('[data-bookmark]').forEach(b=>b.onclick=()=>bookmarkItem(b.dataset.bookmark));$$('[data-edit]').forEach(b=>b.onclick=()=>openItemEditor(b.dataset.edit));$$('[data-delete]').forEach(b=>b.onclick=()=>deleteItem(b.dataset.delete));$$('[data-report]').forEach(b=>b.onclick=()=>reportItem(b.dataset.report));$$('[data-open]').forEach(b=>b.onclick=()=>viewItem(b.dataset.open))}
-function itemCard(i){let liked=(i.likes||[]).includes(current.username),book=db.bookmarks.includes(i.id),mine=i.owner===current.username||current.role==='admin';return `<article class="item-card"><h3>${safe(i.title)}</h3><div class="item-meta">${safe(i.category||'Uncategorised')} · ${safe(i.owner)} · ${new Date(i.created).toLocaleDateString()}</div><p>${safe(i.description||'')}</p><div class="item-meta">${i.visibility==='public'?'Public':'Private'} ${i.fileName?'· '+safe(i.fileName):''}</div><div class="item-actions"><button class="small-btn" data-open="${i.id}">Open</button><button class="small-btn" data-like="${i.id}">♥ ${i.likes?.length||0}</button><button class="small-btn" data-bookmark="${i.id}">${book?'★ Saved':'☆ Save'}</button>${mine?`<button class="small-btn" data-edit="${i.id}">Edit</button><button class="small-btn" data-delete="${i.id}">Delete</button>`:`<button class="small-btn" data-report="${i.id}">Report</button>`}</div></article>`}
-function openItemEditor(id){let item=db.items.find(i=>i.id===id);let cats=[...new Set(db.categories)];showModal(item?'Edit item':'Create '+page,`<form id="itemForm"><label>${t('title')}</label><input class="field" name="title" required value="${safe(item?.title||'')}"><label>Subject / Category</label><select class="field" name="category"><option value="">Select category</option>${cats.map(c=>`<option ${item?.category===c?'selected':''}>${safe(c)}</option>`).join('')}</select><label>${t('description')}</label><textarea class="field" name="description">${safe(item?.description||'')}</textarea><label>${t('visibility')}</label><select class="field" name="visibility"><option value="public">${t('public')}</option><option value="private" ${item?.visibility==='private'?'selected':''}>${t('private')}</option></select><label>Attach file (optional)</label><input class="field" type="file" name="file"><button class="primary full" type="submit">${t('save')}</button></form>`);$('#itemForm').onsubmit=async e=>{e.preventDefault();let f=new FormData(e.target),file=e.target.file.files[0],fileData=null;if(file){if(file.size>1500000)return toast('Demo upload limit is 1.5 MB.');fileData=await readFile(file)}let data={title:f.get('title').trim(),category:f.get('category'),description:f.get('description').trim(),visibility:f.get('visibility')};if(item){Object.assign(item,data);if(fileData){item.fileName=file.name;item.fileData=fileData}}else{db.items.push({...data,id:crypto.randomUUID(),type:page,owner:current.username,created:Date.now(),likes:[],fileName:file?.name||'',fileData})}persist();closeModal();renderItems();toast('Saved successfully.')}}
-function readFile(file){return new Promise((res,rej)=>{let r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file)})}
-function viewItem(id){let i=db.items.find(x=>x.id===id);if(!i)return;showModal(i.title,`<p class="item-meta">${safe(i.category)} · ${safe(i.owner)}</p><p>${safe(i.description||'No description.')}</p>${i.fileData?`<p><a href="${i.fileData}" download="${safe(i.fileName)}">${safe(i.fileName)} — Download / Open</a></p>`:''}`)}
-function likeItem(id){let i=db.items.find(x=>x.id===id);if(i.owner===current.username)return toast('You cannot like your own share.');i.likes=i.likes||[];i.likes.includes(current.username)?i.likes=i.likes.filter(x=>x!==current.username):i.likes.push(current.username);persist();renderItems()}
-function bookmarkItem(id){db.bookmarks.includes(id)?db.bookmarks=db.bookmarks.filter(x=>x!==id):db.bookmarks.push(id);persist();renderItems()}
-function deleteItem(id){if(!confirm('Delete this item?'))return;db.items=db.items.filter(x=>x.id!==id);persist();renderItems()}
-function reportItem(id){let reason=prompt('Why are you reporting this content?');if(!reason)return;db.notifications.push({id:crypto.randomUUID(),to:'Anzz',title:'Content report',body:`${current.username} reported item ${id}: ${reason}`,read:false,created:Date.now()});persist();toast('Report sent to local Admin inbox.')}
-function showModal(title,body){$('#modalTitle').textContent=title;$('#modalBody').innerHTML=body;$('#modalBackdrop').classList.remove('hidden')}
-function closeModal(){$('#modalBackdrop').classList.add('hidden')}
-$('#modalClose').onclick=closeModal;$('#modalBackdrop').onclick=e=>{if(e.target.id==='modalBackdrop')closeModal()}
-function openProfile(){let mine=db.items.filter(i=>i.owner===current.username),likes=mine.reduce((s,i)=>s+(i.likes?.length||0),0);showModal(t('profile'),`<h3>${safe(current.username)}</h3><div class="profile-stats"><div class="stat"><b>${mine.filter(i=>i.type==='homework').length}</b>Homework</div><div class="stat"><b>${mine.filter(i=>i.type==='notes').length}</b>Notes</div><div class="stat"><b>${mine.filter(i=>i.type==='resources').length}</b>Resources</div></div><p>Likes received: <b>${likes}</b></p>`)}
-function openSettings(){showModal(t('settings'),`<form id="settingsForm"><label>Change username</label><input class="field" name="username" value="${safe(current.username)}" required><label>New password (leave blank to keep current)</label><input class="field" name="password" type="password" minlength="4"><label>Default privacy</label><select class="field" name="privacy"><option>Public</option><option>Private</option></select><label>Preferred view</label><select class="field" name="view"><option>Grid</option><option>List</option></select><label class="check"><input type="checkbox" name="sound" ${db.settings.sound?'checked':''}> Notification sound (demo)</label><button class="primary full">Save settings</button></form>`);$('#settingsForm').onsubmit=e=>{e.preventDefault();let f=new FormData(e.target),name=f.get('username').trim();if(db.users.some(u=>u!==current&&u.username.toLowerCase()===name.toLowerCase()))return toast('Username already taken.');current.username=name;let u=db.users.find(x=>x===current);if(f.get('password'))current.password=f.get('password');db.settings.sound=f.get('sound')==='on';persist();$('#avatarBtn').textContent=name[0].toUpperCase();closeModal();toast('Settings saved.')}}
-function openNotifications(){let ns=db.notifications.filter(n=>n.to===current.username||current.role==='admin'&&n.to==='Anzz');showModal(t('notifications'),ns.length?ns.map(n=>`<div class="notice ${n.read?'':'unread'}"><b>${safe(n.title)}</b><p>${safe(n.body)}</p><small>${new Date(n.created).toLocaleString()}</small></div>`).join(''):`<div class="empty">${t('noNotif')}</div>`);ns.forEach(n=>n.read=true);persist();$('#notifDot').classList.add('hidden')}
-function openAdmin(){if(current.role!=='admin')return toast('Admin access only.');showModal(t('admin'),`<p>Local demo administration. Changes affect this browser only.</p><div class="profile-stats"><div class="stat"><b>${db.users.length}</b>Accounts</div><div class="stat"><b>${db.items.length}</b>Posts</div><div class="stat"><b>${db.notifications.filter(n=>n.to==='Anzz').length}</b>Reports / Inbox</div></div><h3>Manage categories</h3><form id="catForm"><input class="field" name="category" placeholder="New shared category" required><button class="primary full">Add category</button></form><div>${db.categories.map(c=>`<div class="notice">${safe(c)} <button class="text-btn" data-catdel="${safe(c)}">Delete</button></div>`).join('')}</div><h3>Student accounts</h3>${db.users.filter(u=>u.role!=='admin').map(u=>`<div class="notice">${safe(u.username)} <button class="text-btn" data-reset="${safe(u.username)}">Reset password</button> <button class="text-btn" data-ban="${safe(u.username)}">Delete</button></div>`).join('')||'<p class="muted">No student accounts yet.</p>'}`);$('#catForm').onsubmit=e=>{e.preventDefault();let v=new FormData(e.target).get('category').trim();if(v&&!db.categories.includes(v)){db.categories.push(v);persist();openAdmin()}};$$('[data-catdel]').forEach(b=>b.onclick=()=>{db.categories=db.categories.filter(c=>c!==b.dataset.catdel);persist();openAdmin()});$$('[data-reset]').forEach(b=>b.onclick=()=>{let u=db.users.find(x=>x.username===b.dataset.reset),p=prompt('Set a temporary password for this local demo:');if(p&&p.length>=4){u.password=p;persist();toast('Password reset locally.')}});$$('[data-ban]').forEach(b=>b.onclick=()=>{if(confirm('Delete this account and its posts?')){db.users=db.users.filter(x=>x.username!==b.dataset.ban);db.items=db.items.filter(x=>x.owner!==b.dataset.ban);persist();openAdmin()}})}
-function renderAdminPage(){openAdmin();go('dashboard')}
-function renderLeaderboard(){let scores=db.users.filter(u=>u.role!=='admin').map(u=>({username:u.username,likes:db.items.filter(i=>i.owner===u.username).reduce((s,i)=>s+(i.likes?.length||0),0)})).sort((a,b)=>b.likes-a.likes);$('#pageContent').innerHTML=`<div class="section-head"><h1>${t('leaderboard')}</h1></div>${scores.length?scores.map((s,i)=>`<div class="notice">#${i+1} &nbsp; <b>${safe(s.username)}</b><span style="float:right">${s.likes} likes</span></div>`).join(''):`<div class="empty"><strong>${t('emptyTitle')}</strong>${t('emptyText')}</div>`}`}
-function initAdmin(){if(db.adminSetup)return;let pass=prompt('First-time local demo setup: create a password for Admin username Anzz (minimum 4 characters). This is stored only in this browser.');if(!pass||pass.length<4){toast('Admin setup skipped. You can use Register for a student account.');return}let admin={username:'Anzz',password:pass,role:'admin',created:Date.now()};db.users.push(admin);db.adminSetup=true;persist();toast('Admin account created locally: Anzz')}
-initAdmin();
-if(localStorage.getItem('ditRemember')==='yes'&&localStorage.getItem('ditLastUser')){let u=db.users.find(x=>x.username===localStorage.getItem('ditLastUser'));if(u){current=u;enterApp()}}
-$('#authForm').addEventListener('submit',()=>{if($('#rememberMe').checked&&current){localStorage.setItem('ditRemember','yes');localStorage.setItem('ditLastUser',current.username)}else{localStorage.removeItem('ditRemember');localStorage.removeItem('ditLastUser')}});
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const USER_DOMAIN = "dit-study-test.firebaseapp.com";
+
+let current = null;
+let authMode = "login";
+let page = "dashboard";
+let contentFilter = { q: "", sort: "newest" };
+let userBookmarks = new Set();
+let currentItems = [];
+let currentAnnouncements = [];
+let clockTimer = null;
+let prefs = JSON.parse(localStorage.getItem("ditStudyPrefs") || '{"theme":"dark","lang":"en"}');
+
+const tr = {
+  en: {
+    dashboard:"Dashboard", homework:"Homework", notes:"Notes", resources:"Resources",
+    welcome:"Welcome to DIT STUDENT HUB", welcomeText:"Your learning space is ready. Choose where you want to start.",
+    quick:"Quick access", emptyTitle:"Nothing here yet", emptyText:"This space is empty. New content will appear here when it is shared.",
+    search:"Search title or subject...", newest:"Newest first", oldest:"Oldest first", az:"A–Z",
+    add:"Create new", title:"Title", description:"Description", save:"Save", cancel:"Cancel",
+    profile:"Profile", settings:"Account Settings", logout:"Logout", admin:"Admin Dashboard",
+    announcements:"Announcements", noAnnouncements:"No announcements yet.", date:"Malaysia time",
+    public:"Shared with all students", login:"Login", register:"Register"
+  },
+  bm: {
+    dashboard:"Dashboard", homework:"Kerja Rumah", notes:"Nota", resources:"Sumber",
+    welcome:"Selamat datang ke DIT STUDENT HUB", welcomeText:"Ruang pembelajaran anda sudah sedia. Pilih bahagian untuk bermula.",
+    quick:"Akses pantas", emptyTitle:"Belum ada kandungan", emptyText:"Ruang ini masih kosong. Kandungan akan muncul apabila dikongsi.",
+    search:"Cari tajuk atau subjek...", newest:"Terbaharu", oldest:"Terlama", az:"A–Z",
+    add:"Cipta baharu", title:"Tajuk", description:"Penerangan", save:"Simpan", cancel:"Batal",
+    profile:"Profil", settings:"Tetapan Akaun", logout:"Log keluar", admin:"Admin Dashboard",
+    announcements:"Pengumuman", noAnnouncements:"Belum ada pengumuman.", date:"Waktu Malaysia",
+    public:"Dikongsi dengan semua pelajar", login:"Log masuk", register:"Daftar"
+  }
+};
+const t = k => (tr[prefs.lang] || tr.en)[k] || k;
+const safe = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const usernameKey = s => s.trim().toLowerCase();
+const authEmail = s => `${usernameKey(s)}@${USER_DOMAIN}`;
+
+function toast(message) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2800);
+}
+function applyTheme() {
+  document.body.classList.toggle("light", prefs.theme === "light");
+  $("#langBtn").textContent = prefs.lang === "en" ? "BM" : "EN";
+}
+function savePrefs() {
+  localStorage.setItem("ditStudyPrefs", JSON.stringify(prefs));
+  applyTheme();
+}
+function showModal(title, html) {
+  $("#modalTitle").textContent = title;
+  $("#modalBody").innerHTML = html;
+  $("#modalBackdrop").classList.remove("hidden");
+}
+function closeModal() { $("#modalBackdrop").classList.add("hidden"); }
+$("#modalClose").onclick = closeModal;
+$("#modalBackdrop").onclick = e => { if (e.target.id === "modalBackdrop") closeModal(); };
+
+function setAuthMode(mode) {
+  authMode = mode;
+  $("#loginTab").classList.toggle("active", mode === "login");
+  $("#registerTab").classList.toggle("active", mode === "register");
+  $("#authSubmit").textContent = t(mode);
+  $("#rememberRow").classList.toggle("hidden", mode !== "login");
+  $("#authHint").textContent = mode === "login"
+    ? "New here? Register with a username and password."
+    : "Already have an account? Choose Login.";
+  $("#authPassword").autocomplete = mode === "login" ? "current-password" : "new-password";
+}
+$("#loginTab").onclick = () => setAuthMode("login");
+$("#registerTab").onclick = () => setAuthMode("register");
+
+function explainAuthError(error) {
+  const code = error?.code || "";
+  const messages = {
+    "auth/invalid-credential":"Incorrect username or password.",
+    "auth/email-already-in-use":"This username is already registered.",
+    "auth/weak-password":"Password must contain at least 6 characters.",
+    "auth/invalid-email":"Username format is not supported. Use letters, numbers and underscore.",
+    "auth/network-request-failed":"Network error. Check your internet connection.",
+    "auth/too-many-requests":"Too many attempts. Please wait and try again.",
+    "permission-denied":"Firestore permission denied. Check your Security Rules."
+  };
+  toast(messages[code] || error?.message || "Something went wrong. Please try again.");
+}
+
+$("#authForm").onsubmit = async e => {
+  e.preventDefault();
+  const username = $("#authUsername").value.trim();
+  const password = $("#authPassword").value;
+  const key = usernameKey(username);
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) {
+    return toast("Username must be 3–24 characters using letters, numbers or underscore.");
+  }
+  if (password.length < 6) return toast("Password must contain at least 6 characters.");
+
+  $("#authSubmit").disabled = true;
+  try {
+    const email = authEmail(username);
+    if (authMode === "register") {
+      const usernameRef = doc(db, "usernames", key);
+      const existing = await getDoc(usernameRef);
+      if (existing.exists()) return toast("Username already exists. Choose another one.");
+
+      await setPersistence(auth, browserLocalPersistence);
+      const credential = await createUserWithEmailAndPassword(auth, email, password);
+      try {
+        await setDoc(usernameRef, { username, uid: credential.user.uid });
+        await setDoc(doc(db, "users", credential.user.uid), {
+          displayName: username, username, createdAt: serverTimestamp()
+        });
+      } catch (err) {
+        await credential.user.delete();
+        throw err;
+      }
+      toast("Account created successfully. Welcome!");
+    } else {
+      const usernameRef = await getDoc(doc(db, "usernames", key));
+      if (!usernameRef.exists()) return toast("Username not found. Please check your spelling.");
+      const mappedUid = usernameRef.data().uid;
+      await setPersistence(auth, $("#rememberMe").checked ? browserLocalPersistence : browserSessionPersistence);
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      if (credential.user.uid !== mappedUid) {
+        await signOut(auth);
+        throw new Error("Username mapping does not match this account. Contact the administrator.");
+      }
+      toast("Login successful.");
+    }
+  } catch (error) {
+    explainAuthError(error);
+  } finally {
+    $("#authSubmit").disabled = false;
+  }
+};
+
+$("#forgotBtn").onclick = () => toast("Username-based accounts use internal email aliases. Ask the administrator for account recovery; do not share your password.");
+
+async function loadProfile(user) {
+  const userSnap = await getDoc(doc(db, "users", user.uid));
+  if (userSnap.exists()) {
+    const data = userSnap.data();
+    const username = data.username || data.displayName || "Student";
+    return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
+  }
+  const authUser = user.email?.split("@")[0] || "student";
+  const username = authUser;
+  await setDoc(doc(db, "users", user.uid), {
+    displayName: username, username, createdAt: serverTimestamp()
+  });
+  return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
+}
+
+onAuthStateChanged(auth, async user => {
+  if (!user) {
+    current = null;
+    $("#appView").classList.add("hidden");
+    $("#authView").classList.remove("hidden");
+    return;
+  }
+  try {
+    current = await loadProfile(user);
+    $("#authView").classList.add("hidden");
+    $("#appView").classList.remove("hidden");
+    $("#avatarBtn").textContent = current.username[0].toUpperCase();
+    $("#adminAction").classList.toggle("hidden", current.role !== "admin");
+    await loadBookmarks();
+    render();
+  } catch (error) {
+    console.error(error);
+    toast("Unable to load your profile. Check Firestore Rules.");
+  }
+});
+
+async function loadBookmarks() {
+  userBookmarks.clear();
+  if (!current) return;
+  const snap = await getDocs(query(collection(db, "bookmarks"), where("userId", "==", current.uid)));
+  snap.forEach(d => userBookmarks.add(d.data().itemId));
+}
+async function logout() {
+  await signOut(auth);
+  $("#profileMenu").classList.add("hidden");
+  $("#authForm").reset();
+  setAuthMode("login");
+}
+$("#logoutBtn").onclick = logout;
+$("#avatarBtn").onclick = () => $("#profileMenu").classList.toggle("hidden");
+document.addEventListener("click", e => {
+  if (!e.target.closest(".profile-wrap")) $("#profileMenu").classList.add("hidden");
+});
+$("#menuBtn").onclick = () => $("#sidebar").classList.toggle("open");
+$("#themeBtn").onclick = () => { prefs.theme = prefs.theme === "dark" ? "light" : "dark"; savePrefs(); };
+$("#langBtn").onclick = () => { prefs.lang = prefs.lang === "en" ? "bm" : "en"; savePrefs(); render(); };
+$("#profileAction").onclick = openProfile;
+$("#settingsAction").onclick = openSettings;
+$("#adminAction").onclick = openAdmin;
+$("#notificationBtn").onclick = openAnnouncements;
+
+function go(nextPage) {
+  page = nextPage;
+  contentFilter = { q: "", sort: "newest" };
+  $("#sidebar").classList.remove("open");
+  render();
+}
+$$(".nav-item").forEach(button => button.onclick = () => go(button.dataset.page));
+
+function render() {
+  if (!current) return;
+  applyTheme();
+  $$(".nav-item").forEach(button => button.classList.toggle("active", button.dataset.page === page));
+  $("#topTitle").textContent = t(page);
+  if (page === "dashboard") renderDashboard();
+  else if (["homework", "notes", "resources"].includes(page)) renderItems();
+  else renderDashboard();
+}
+
+function renderDashboard() {
+  $("#pageContent").innerHTML = `
+    <div class="welcome">
+      <div class="eyebrow">DIT STUDENT HUB</div>
+      <h1>${t("welcome")}, ${safe(current.username)}.</h1>
+      <p>${t("welcomeText")}</p>
+      <div class="clockline"><span>◷</span><span id="clock"></span><span>· ${t("date")}</span></div>
+    </div>
+    <h2 style="font-size:17px;margin:28px 0 14px">${t("quick")}</h2>
+    <div class="quick-grid">
+      <div class="quick-card" data-go="homework"><div class="quick-icon">▤</div><h3>${t("homework")}</h3><p>Open shared homework and assignments.</p></div>
+      <div class="quick-card" data-go="notes"><div class="quick-icon">▧</div><h3>${t("notes")}</h3><p>Browse study notes.</p></div>
+      <div class="quick-card" data-go="resources"><div class="quick-icon">↗</div><h3>${t("resources")}</h3><p>Explore useful learning materials.</p></div>
+    </div>
+    <div style="margin-top:18px"><button class="secondary" id="announcementLink">${t("announcements")} →</button></div>`;
+  $$("[data-go]").forEach(el => el.onclick = () => go(el.dataset.go));
+  $("#announcementLink").onclick = openAnnouncements;
+  updateClock();
+  clearInterval(clockTimer);
+  clockTimer = setInterval(updateClock, 1000);
+}
+function updateClock() {
+  const el = $("#clock");
+  if (el) el.textContent = new Intl.DateTimeFormat("en-MY", {
+    timeZone:"Asia/Kuala_Lumpur", dateStyle:"full", timeStyle:"medium"
+  }).format(new Date());
+}
+
+async function fetchItems(type) {
+  const snap = await getDocs(collection(db, type));
+  const rows = [];
+  snap.forEach(d => rows.push({ id:d.id, ...d.data() }));
+  return rows.filter(item => item.visibility !== "private" || item.ownerUid === current.uid || current.role === "admin");
+}
+async function renderItems() {
+  const type = page;
+  $("#pageContent").innerHTML = `<div class="empty"><strong>Loading...</strong>Please wait.</div>`;
+  try {
+    let items = await fetchItems(type);
+    currentItems = items;
+    const q = contentFilter.q.toLowerCase();
+    items = items.filter(i => `${i.title || ""} ${i.category || ""} ${i.description || ""}`.toLowerCase().includes(q));
+    items.sort((a,b) => contentFilter.sort === "az"
+      ? String(a.title).localeCompare(String(b.title))
+      : contentFilter.sort === "oldest"
+        ? (a.createdMs || 0) - (b.createdMs || 0)
+        : (b.createdMs || 0) - (a.createdMs || 0));
+    $("#pageContent").innerHTML = `
+      <div class="section-head">
+        <h1>${t(type)}</h1>
+        <div class="toolbar">
+          <input id="searchBox" placeholder="${t("search")}" value="${safe(contentFilter.q)}">
+          <select id="sortSelect">
+            <option value="newest">${t("newest")}</option>
+            <option value="oldest" ${contentFilter.sort === "oldest" ? "selected" : ""}>${t("oldest")}</option>
+            <option value="az" ${contentFilter.sort === "az" ? "selected" : ""}>${t("az")}</option>
+          </select>
+          ${current.role === "admin" ? `<button class="primary" id="addItem">＋ ${t("add")}</button>` : ""}
+        </div>
+      </div>
+      ${items.length ? `<div class="item-list">${items.map(itemCard).join("")}</div>` :
+        `<div class="empty"><strong>${t("emptyTitle")}</strong>${t("emptyText")}</div>`}`;
+    $("#searchBox").oninput = e => { contentFilter.q = e.target.value; renderItems(); };
+    $("#sortSelect").onchange = e => { contentFilter.sort = e.target.value; renderItems(); };
+    if ($("#addItem")) $("#addItem").onclick = () => openItemEditor();
+    $$("[data-open]").forEach(b => b.onclick = () => viewItem(b.dataset.open));
+    $$("[data-bookmark]").forEach(b => b.onclick = () => toggleBookmark(b.dataset.bookmark));
+    $$("[data-edit]").forEach(b => b.onclick = () => openItemEditor(b.dataset.edit));
+    $$("[data-delete]").forEach(b => b.onclick = () => deleteItem(b.dataset.delete));
+  } catch (error) {
+    console.error(error);
+    $("#pageContent").innerHTML = `<div class="empty"><strong>Unable to load content</strong>${safe(error.message)}</div>`;
+  }
+}
+function itemCard(item) {
+  const mine = item.ownerUid === current.uid || current.role === "admin";
+  const saved = userBookmarks.has(item.id);
+  return `<article class="item-card">
+    <h3>${safe(item.title)}</h3>
+    <div class="item-meta">${safe(item.category || "General")} · ${safe(item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</div>
+    <p>${safe(item.description || "")}</p>
+    ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
+    <div class="item-actions">
+      <button class="small-btn" data-open="${safe(item.id)}">Open</button>
+      <button class="small-btn" data-bookmark="${safe(item.id)}">${saved ? "★ Saved" : "☆ Save"}</button>
+      ${mine && current.role === "admin" ? `<button class="small-btn" data-edit="${safe(item.id)}">Edit</button><button class="small-btn" data-delete="${safe(item.id)}">Delete</button>` : ""}
+    </div>
+  </article>`;
+}
+function openItemEditor(id = null) {
+  if (current.role !== "admin") return toast("Admin access only.");
+  const item = currentItems.find(x => x.id === id);
+  showModal(item ? "Edit content" : `Create ${page}`, `
+    <form id="itemForm">
+      <label>${t("title")}</label><input class="field" name="title" required maxlength="100" value="${safe(item?.title || "")}">
+      <label>Subject / Category</label><input class="field" name="category" maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
+      <label>${t("description")}</label><textarea class="field" name="description">${safe(item?.description || "")}</textarea>
+      <label>File URL (optional)</label><input class="field" name="fileUrl" type="url" value="${safe(item?.fileUrl || "")}" placeholder="Paste a public GitHub file link">
+      <label>File name (optional)</label><input class="field" name="fileName" value="${safe(item?.fileName || "")}" placeholder="e.g. Chapter-1.pdf">
+      <p class="tiny muted">GitHub Pages does not provide private file uploads. Put shared files in your repository's files/ folder and paste the file URL here.</p>
+      <button class="primary full" type="submit">${t("save")}</button>
+    </form>`);
+  $("#itemForm").onsubmit = async e => {
+    e.preventDefault();
+    const form = new FormData(e.target);
+    const payload = {
+      title: form.get("title").trim(),
+      category: form.get("category").trim(),
+      description: form.get("description").trim(),
+      fileUrl: form.get("fileUrl").trim(),
+      fileName: form.get("fileName").trim(),
+      visibility: "public",
+      owner: current.username,
+      ownerUid: current.uid,
+      createdMs: item?.createdMs || Date.now()
+    };
+    try {
+      if (item) await updateDoc(doc(db, page, item.id), payload);
+      else await setDoc(doc(collection(db, page)), { ...payload, createdAt: serverTimestamp() });
+      closeModal();
+      toast("Saved to Firebase.");
+      renderItems();
+    } catch (error) { explainAuthError(error); }
+  };
+}
+function viewItem(id) {
+  const item = currentItems.find(x => x.id === id);
+  if (!item) return;
+  const link = item.fileUrl && /^https?:\/\//i.test(item.fileUrl)
+    ? `<p><a href="${safe(item.fileUrl)}" target="_blank" rel="noopener noreferrer">${safe(item.fileName || "Open / Download file")}</a></p>` : "";
+  showModal(item.title, `<p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><p>${safe(item.description || "No description.")}</p>${link}`);
+}
+async function toggleBookmark(itemId) {
+  const bookmarkId = `${current.uid}_${itemId}`;
+  const ref = doc(db, "bookmarks", bookmarkId);
+  try {
+    if (userBookmarks.has(itemId)) {
+      await deleteDoc(ref);
+      userBookmarks.delete(itemId);
+    } else {
+      await setDoc(ref, { userId: current.uid, itemId, createdAt: serverTimestamp() });
+      userBookmarks.add(itemId);
+    }
+    renderItems();
+  } catch (error) { explainAuthError(error); }
+}
+async function deleteItem(id) {
+  if (current.role !== "admin" || !confirm("Delete this content permanently?")) return;
+  try {
+    await deleteDoc(doc(db, page, id));
+    toast("Content deleted.");
+    renderItems();
+  } catch (error) { explainAuthError(error); }
+}
+
+async function openAnnouncements() {
+  try {
+    const snap = await getDocs(collection(db, "announcements"));
+    const rows = [];
+    snap.forEach(d => rows.push({ id:d.id, ...d.data() }));
+    rows.sort((a,b) => (b.createdMs || 0) - (a.createdMs || 0));
+    showModal(t("announcements"), rows.length
+      ? rows.map(a => `<div class="notice"><b>${safe(a.title)}</b><p>${safe(a.body || "")}</p><small>${a.createdMs ? new Date(a.createdMs).toLocaleString() : ""}</small></div>`).join("")
+      : `<div class="empty">${t("noAnnouncements")}</div>`);
+  } catch (error) { explainAuthError(error); }
+}
+function openProfile() {
+  showModal(t("profile"), `<h3>${safe(current.username)}</h3><p>Account type: <b>${current.role === "admin" ? "Administrator" : "Student"}</b></p><p>Your account is connected to Firebase Authentication.</p>`);
+}
+function openSettings() {
+  showModal(t("settings"), `<form id="passwordForm">
+    <label>New password (minimum 6 characters)</label>
+    <input class="field" type="password" name="password" minlength="6" required>
+    <button class="primary full">Update password</button>
+    <p class="tiny muted">If Firebase says the session is too old, log out and sign in again before changing the password.</p>
+  </form>`);
+  $("#passwordForm").onsubmit = async e => {
+    e.preventDefault();
+    const password = new FormData(e.target).get("password");
+    try {
+      await updatePassword(auth.currentUser, password);
+      closeModal();
+      toast("Password updated in Firebase.");
+    } catch (error) { explainAuthError(error); }
+  };
+}
+async function openAdmin() {
+  if (current.role !== "admin") return toast("Admin access only.");
+  let counts = {};
+  for (const type of ["homework", "notes", "resources"]) {
+    const snap = await getDocs(collection(db, type));
+    counts[type] = snap.size;
+  }
+  showModal(t("admin"), `
+    <p>Admin controls are protected by Firestore Security Rules.</p>
+    <div class="profile-stats">
+      <div class="stat"><b>${counts.homework}</b>Homework</div>
+      <div class="stat"><b>${counts.notes}</b>Notes</div>
+      <div class="stat"><b>${counts.resources}</b>Resources</div>
+    </div>
+    <h3>Publish announcement</h3>
+    <form id="announcementForm">
+      <label>Title</label><input class="field" name="title" required maxlength="100">
+      <label>Message</label><textarea class="field" name="body" required></textarea>
+      <button class="primary full">Publish announcement</button>
+    </form>
+    <p class="tiny muted">To add homework, notes or resources, open the relevant section and choose Create new.</p>`);
+  $("#announcementForm").onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await setDoc(doc(collection(db, "announcements")), {
+        title: f.get("title").trim(), body: f.get("body").trim(),
+        createdMs: Date.now(), createdAt: serverTimestamp(), ownerUid: current.uid
+      });
+      toast("Announcement published.");
+      closeModal();
+    } catch (error) { explainAuthError(error); }
+  };
+}
+
+applyTheme();
+setAuthMode("login");
