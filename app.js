@@ -297,7 +297,7 @@ async function renderItems() {
     let items = await fetchItems(type);
     currentItems = items;
     const q = contentFilter.q.toLowerCase();
-    items = items.filter(i => `${i.title || ""} ${i.category || ""} ${i.description || ""}`.toLowerCase().includes(q));
+    items = items.filter(i => `${i.title || ""} ${i.category || ""} ${i.courseCode || ""} ${i.description || ""}`.toLowerCase().includes(q));
     items.sort((a,b) => contentFilter.sort === "az"
       ? String(a.title).localeCompare(String(b.title))
       : contentFilter.sort === "oldest"
@@ -313,7 +313,7 @@ async function renderItems() {
             <option value="oldest" ${contentFilter.sort === "oldest" ? "selected" : ""}>${t("oldest")}</option>
             <option value="az" ${contentFilter.sort === "az" ? "selected" : ""}>${t("az")}</option>
           </select>
-          ${current.role === "admin" ? `<button class="primary" id="addItem">＋ ${t("add")}</button>` : ""}
+          <button class="primary" id="addItem">＋ ${t("add")}</button>
         </div>
       </div>
       ${items.length ? `<div class="item-list">${items.map(itemCard).join("")}</div>` :
@@ -335,27 +335,27 @@ function itemCard(item) {
   const saved = userBookmarks.has(item.id);
   return `<article class="item-card">
     <h3>${safe(item.title)}</h3>
-    <div class="item-meta">${safe(item.category || "General")} · ${safe(item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</div>
+    <div class="item-meta">${safe(item.category || "General")} ${item.courseCode ? `· ${safe(item.courseCode)}` : ""} · ${safe(item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</div>
     <p>${safe(item.description || "")}</p>
     ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
     <div class="item-actions">
       <button class="small-btn" data-open="${safe(item.id)}">Open</button>
       <button class="small-btn" data-bookmark="${safe(item.id)}">${saved ? "★ Saved" : "☆ Save"}</button>
-      ${mine && current.role === "admin" ? `<button class="small-btn" data-edit="${safe(item.id)}">Edit</button><button class="small-btn" data-delete="${safe(item.id)}">Delete</button>` : ""}
+      ${mine ? `<button class="small-btn" data-edit="${safe(item.id)}">Edit</button><button class="small-btn" data-delete="${safe(item.id)}">Delete</button>` : ""}
     </div>
   </article>`;
 }
 function openItemEditor(id = null) {
-  if (current.role !== "admin") return toast("Admin access only.");
+  if (!current) return toast("Please log in first.");
   const item = currentItems.find(x => x.id === id);
+  if (id && (!item || (item.ownerUid !== current.uid && current.role !== "admin"))) return toast("You can only edit your own content.");
   showModal(item ? "Edit content" : `Create ${page}`, `
     <form id="itemForm">
       <label>${t("title")}</label><input class="field" name="title" required maxlength="100" value="${safe(item?.title || "")}">
-      <label>Subject / Category</label><input class="field" name="category" maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
-      <label>${t("description")}</label><textarea class="field" name="description">${safe(item?.description || "")}</textarea>
-      <label>File URL (optional)</label><input class="field" name="fileUrl" type="url" value="${safe(item?.fileUrl || "")}" placeholder="Paste a public GitHub file link">
-      <label>File name (optional)</label><input class="field" name="fileName" value="${safe(item?.fileName || "")}" placeholder="e.g. Chapter-1.pdf">
-      <p class="tiny muted">GitHub Pages does not provide private file uploads. Put shared files in your repository's files/ folder and paste the file URL here.</p>
+      <label>Subject</label><input class="field" name="category" required maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
+      <label>Course Code</label><input class="field" name="courseCode" required maxlength="30" value="${safe(item?.courseCode || "")}" placeholder="e.g. DFC10273">
+      <label>${t("description")}</label><textarea class="field" name="description" required>${safe(item?.description || "")}</textarea>
+      <p class="tiny muted">Image/PDF upload will be enabled after the private Google Drive + Cloudflare Worker connection is configured. Do not paste private file links here.</p>
       <button class="primary full" type="submit">${t("save")}</button>
     </form>`);
   $("#itemForm").onsubmit = async e => {
@@ -364,12 +364,13 @@ function openItemEditor(id = null) {
     const payload = {
       title: form.get("title").trim(),
       category: form.get("category").trim(),
+      courseCode: form.get("courseCode").trim(),
       description: form.get("description").trim(),
-      fileUrl: form.get("fileUrl").trim(),
-      fileName: form.get("fileName").trim(),
+      fileUrl: item?.fileUrl || "",
+      fileName: item?.fileName || "",
       visibility: "public",
-      owner: current.username,
-      ownerUid: current.uid,
+      owner: item?.owner || current.username,
+      ownerUid: item?.ownerUid || current.uid,
       createdMs: item?.createdMs || Date.now()
     };
     try {
@@ -403,7 +404,9 @@ async function toggleBookmark(itemId) {
   } catch (error) { explainAuthError(error); }
 }
 async function deleteItem(id) {
-  if (current.role !== "admin" || !confirm("Delete this content permanently?")) return;
+  const item = currentItems.find(x => x.id === id);
+  if (!item || (item.ownerUid !== current.uid && current.role !== "admin")) return toast("You can only delete your own content.");
+  if (!confirm("Delete this content permanently?")) return;
   try {
     await deleteDoc(doc(db, page, id));
     toast("Content deleted.");
