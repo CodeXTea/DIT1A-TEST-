@@ -25,6 +25,50 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const USER_DOMAIN = "dit-study-test.firebaseapp.com";
 
+// Cloudflare Worker used for private Google Drive attachments.
+const FILES_API = "https://dit-study-files-api.newaccopbr03.workers.dev";
+
+async function workerRequest(path, options = {}) {
+  if (!auth.currentUser) throw new Error("Please log in first.");
+  const idToken = await auth.currentUser.getIdToken();
+  const headers = new Headers(options.headers || {});
+  headers.set("Authorization", `Bearer ${idToken}`);
+  return fetch(`${FILES_API}${path}`, { ...options, headers });
+}
+
+async function uploadPrivateFile(file) {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await workerRequest("/files", { method: "POST", body: form });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `Upload failed (${response.status}).`);
+  return result;
+}
+
+async function deletePrivateFile(fileId) {
+  if (!fileId) return;
+  const response = await workerRequest(`/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `File deletion failed (${response.status}).`);
+}
+
+async function downloadPrivateFile(fileId, fileName) {
+  const response = await workerRequest(`/files/${encodeURIComponent(fileId)}`);
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    throw new Error(result.error || `Download failed (${response.status}).`);
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = fileName || "DIT-STUDY-attachment";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+}
+
 let current = null;
 let registrationInProgress = false;
 let authMode = "login";
@@ -322,6 +366,20 @@ async function renderItems() {
     $("#sortSelect").onchange = e => { contentFilter.sort = e.target.value; renderItems(); };
     if ($("#addItem")) $("#addItem").onclick = () => openItemEditor();
     $$("[data-open]").forEach(b => b.onclick = () => viewItem(b.dataset.open));
+    $$("[data-download]").forEach(b => b.onclick = async () => {
+      const item = currentItems.find(x => x.id === b.dataset.download);
+      if (!item) return;
+      try {
+        b.disabled = true;
+        if (item.fileId) await downloadPrivateFile(item.fileId, item.fileName);
+        else if (item.fileUrl && /^https?:\/\//i.test(item.fileUrl)) window.open(item.fileUrl, "_blank", "noopener");
+        else toast("No attachment is available.");
+      } catch (error) {
+        toast(error.message || "Unable to download attachment.");
+      } finally {
+        b.disabled = false;
+      }
+    });
     $$("[data-bookmark]").forEach(b => b.onclick = () => toggleBookmark(b.dataset.bookmark));
     $$("[data-edit]").forEach(b => b.onclick = () => openItemEditor(b.dataset.edit));
     $$("[data-delete]").forEach(b => b.onclick = () => deleteItem(b.dataset.delete));
@@ -340,6 +398,7 @@ function itemCard(item) {
     ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
     <div class="item-actions">
       <button class="small-btn" data-open="${safe(item.id)}">Open</button>
+      ${item.fileId || item.fileUrl ? `<button class="small-btn" data-download="${safe(item.id)}">Download attachment</button>` : ""}
       <button class="small-btn" data-bookmark="${safe(item.id)}">${saved ? "★ Saved" : "☆ Save"}</button>
       ${mine ? `<button class="small-btn" data-edit="${safe(item.id)}">Edit</button><button class="small-btn" data-delete="${safe(item.id)}">Delete</button>` : ""}
     </div>
@@ -355,39 +414,95 @@ function openItemEditor(id = null) {
       <label>Subject</label><input class="field" name="category" required maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
       <label>Course Code</label><input class="field" name="courseCode" required maxlength="30" value="${safe(item?.courseCode || "")}" placeholder="e.g. DFC10273">
       <label>${t("description")}</label><textarea class="field" name="description" required>${safe(item?.description || "")}</textarea>
-      <p class="tiny muted">Image/PDF upload will be enabled after the private Google Drive + Cloudflare Worker connection is configured. Do not paste private file links here.</p>
-      <button class="primary full" type="submit">${t("save")}</button>
+      <label>Attachment (image or PDF, maximum 25 MB)</label>
+      <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf">
+      <p class="tiny muted" id="uploadStatus">${item?.fileName ? `Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it.` : "Optional. Supported: JPG, PNG, WEBP, GIF and PDF."}</p>
+      <button class="primary full" id="saveItemButton" type="submit">${t("save")}</button>
     </form>`);
   $("#itemForm").onsubmit = async e => {
     e.preventDefault();
+    const submitButton = $("#saveItemButton");
+    const status = $("#uploadStatus");
     const form = new FormData(e.target);
+    const selectedFile = $("#itemForm").elements.attachment.files[0] || null;
+    const oldFileId = item?.fileId || "";
+    const oldFileOwnerUid = item?.fileOwnerUid || "";
+    let uploaded = null;
+
     const payload = {
-      title: form.get("title").trim(),
-      category: form.get("category").trim(),
-      courseCode: form.get("courseCode").trim(),
-      description: form.get("description").trim(),
+      title: String(form.get("title") || "").trim(),
+      category: String(form.get("category") || "").trim(),
+      courseCode: String(form.get("courseCode") || "").trim(),
+      description: String(form.get("description") || "").trim(),
+      fileId: oldFileId,
       fileUrl: item?.fileUrl || "",
       fileName: item?.fileName || "",
+      fileMimeType: item?.fileMimeType || "",
+      fileOwnerUid: oldFileOwnerUid,
       visibility: "public",
       owner: item?.owner || current.username,
       ownerUid: item?.ownerUid || current.uid,
       createdMs: item?.createdMs || Date.now()
     };
+
     try {
+      submitButton.disabled = true;
+      if (selectedFile) {
+        if (selectedFile.size > 25 * 1024 * 1024) throw new Error("The selected file exceeds the 25 MB limit.");
+        status.textContent = "Uploading privately to Google Drive...";
+        uploaded = await uploadPrivateFile(selectedFile);
+        payload.fileId = uploaded.file_id;
+        payload.fileName = uploaded.name;
+        payload.fileMimeType = uploaded.mime_type;
+        payload.fileOwnerUid = current.uid;
+        payload.fileUrl = "";
+      }
+
       if (item) await updateDoc(doc(db, page, item.id), payload);
       else await setDoc(doc(collection(db, page)), { ...payload, createdAt: serverTimestamp() });
+
+      // Delete the previous attachment only after the replacement and Firestore save succeed.
+      if (uploaded && oldFileId && oldFileOwnerUid === current.uid) {
+        try {
+          await deletePrivateFile(oldFileId);
+        } catch (deleteError) {
+          console.warn("Old attachment could not be deleted:", deleteError);
+          toast("Content saved. The previous attachment may need admin cleanup.");
+        }
+      }
+
       closeModal();
       toast("Saved to Firebase.");
       renderItems();
-    } catch (error) { explainAuthError(error); }
+    } catch (error) {
+      console.error(error);
+      status.textContent = error.message || "Unable to save content.";
+      toast(error.message || "Unable to save content.");
+    } finally {
+      submitButton.disabled = false;
+    }
   };
 }
 function viewItem(id) {
   const item = currentItems.find(x => x.id === id);
   if (!item) return;
-  const link = item.fileUrl && /^https?:\/\//i.test(item.fileUrl)
-    ? `<p><a href="${safe(item.fileUrl)}" target="_blank" rel="noopener noreferrer">${safe(item.fileName || "Open / Download file")}</a></p>` : "";
-  showModal(item.title, `<p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><p>${safe(item.description || "No description.")}</p>${link}`);
+  const attachment = item.fileId
+    ? `<p><button class="secondary" id="downloadModalAttachment" type="button">${safe(item.fileName || "Download attachment")}</button></p>`
+    : item.fileUrl && /^https?:\/\//i.test(item.fileUrl)
+      ? `<p><a href="${safe(item.fileUrl)}" target="_blank" rel="noopener noreferrer">${safe(item.fileName || "Open / Download file")}</a></p>`
+      : "";
+  showModal(item.title, `<p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><p>${safe(item.description || "No description.")}</p>${attachment}`);
+  const downloadButton = $("#downloadModalAttachment");
+  if (downloadButton) downloadButton.onclick = async () => {
+    try {
+      downloadButton.disabled = true;
+      await downloadPrivateFile(item.fileId, item.fileName);
+    } catch (error) {
+      toast(error.message || "Unable to download attachment.");
+    } finally {
+      downloadButton.disabled = false;
+    }
+  };
 }
 async function toggleBookmark(itemId) {
   const bookmarkId = `${current.uid}_${itemId}`;
@@ -409,6 +524,16 @@ async function deleteItem(id) {
   if (!confirm("Delete this content permanently?")) return;
   try {
     await deleteDoc(doc(db, page, id));
+    if (item.fileId && item.fileOwnerUid === current.uid) {
+      try {
+        await deletePrivateFile(item.fileId);
+      } catch (fileError) {
+        console.warn("Attachment cleanup failed:", fileError);
+        toast("Content deleted. Its attachment may need admin cleanup.");
+        renderItems();
+        return;
+      }
+    }
     toast("Content deleted.");
     renderItems();
   } catch (error) { explainAuthError(error); }

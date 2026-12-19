@@ -1,30 +1,31 @@
-# DIT STUDY [TEST] — Firebase version
+# DIT STUDY [TEST] — Google Drive Worker integration
 
-This version keeps the original Cyber Gaming layout and uses Firebase Authentication + Cloud Firestore for shared accounts and content.
+This package connects the website attachment form to the Cloudflare Worker and the administrator's private Google Drive.
 
 ## Files
-- `index.html` — page structure; loads the JavaScript module.
-- `app.js` — Firebase login, registration, content, bookmarks and announcements.
-- `style.css` — original responsive Cyber Gaming styling.
+- `index.html` — website structure.
+- `app.js` — Firebase username login, Firestore content, and private attachment upload/download integration.
+- `style.css` — existing Cyber Gaming responsive styling.
 
-## GitHub Pages deployment
-1. Replace the old `index.html`, `app.js`, and `README.md` with these files.
-2. Keep `style.css` unchanged.
-3. Commit the changes to the `main` branch.
-4. Open **Settings → Pages** and confirm deployment from `main` / root.
-5. Open the published website and test admin login.
+## Before publishing
+1. Deploy the Cloudflare Worker separately.
+2. Confirm `/health` reports `configuration_present: true`, `encryption_key_present: true`, and `oauth_connected: true`.
+3. Restrict the Worker CORS origin to your actual GitHub Pages website origin before public launch.
+4. Confirm Firestore Security Rules allow signed-in users to create/update/delete only their own content and allow signed-in reads.
+5. Upload `index.html`, `app.js`, and `style.css` to the repository root and publish with GitHub Pages.
 
-## Username login
-The visible login form uses username + password. Internally, the app maps usernames to Firebase Auth aliases in the format:
-`username@dit-study-test.firebaseapp.com`
+## Attachments
+- JPG, PNG, WEBP, GIF and PDF are accepted.
+- Maximum size: 25 MB per file.
+- Upload requires a valid Firebase ID token.
+- Google Drive files remain private; downloads are proxied through the Worker after Firebase authentication.
+- Signed-in users can download shared attachments.
+- Only the account that uploaded an attachment can delete that file using the current Worker endpoint.
+- Replacing a file uploads the new file and saves its metadata first, then attempts to delete the old file.
+- If an administrator deletes another user's content, that user's Drive attachment may remain because the current Worker delete endpoint only permits the original uploader to delete it.
 
-The admin account must therefore use the alias `anzz@dit-study-test.firebaseapp.com`, and `usernames/anzz` must contain the correct UID.
-
-## Important notes
-- Do not share passwords or service-account private keys.
-- The Firebase web configuration is intended for client-side use; Firestore Security Rules are what protect database access.
-- Password reset by email is not enabled because these accounts use internal email aliases. Account recovery needs an administrator-managed process.
-- This version does not upload files to Firebase Storage. Put shared files in the public GitHub repository (for example, `files/`) and paste their public URL into the content form. Anyone with access to the repository/file URL may be able to view them.
-- Do not upload private, sensitive, or personal documents to a public GitHub repository.
-- Student registration requires a password of at least 6 characters.
-- The first login may require the browser to be online.
+## Security notes
+- Never put OAuth client secrets, setup keys, encryption keys, refresh tokens, or Firebase ID tokens in website files.
+- Firestore Security Rules must enforce data permissions. Frontend visibility checks are not security boundaries.
+- The current website determines the admin display role from the username `anzz`; this is not sufficient for privileged server-side Worker operations. The current Worker does not expose privileged admin operations.
+- Test with a small non-sensitive sample file before using real class materials.
