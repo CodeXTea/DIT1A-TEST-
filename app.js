@@ -460,7 +460,7 @@ function openItemEditor(id = null) {
       <label>${t("title")}</label><input class="field" name="title" required maxlength="100" value="${safe(item?.title || "")}">
       <label>Subject</label><input class="field" name="category" required maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
       <label>Course Code</label><input class="field" name="courseCode" required maxlength="30" value="${safe(item?.courseCode || "")}" placeholder="e.g. DFC10273">
-      <label>${t("description")}</label> <textarea   class="field"   name="description"   placeholder="Optional — add extra details if needed" >${safe(item?.description || "")}</textarea>${safe(item?.description || "")}</textarea>
+      <label>${t("description")}</label> <textarea class="field" name="description" placeholder="Optional — add extra details if needed">${safe(item?.description || "")}</textarea>
       <label>Attachment (image or PDF, maximum 25 MB)</label>
       <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf">
       <p class="tiny muted" id="uploadStatus">${item?.fileName ? `Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it.` : "Optional. Supported: JPG, PNG, WEBP, GIF and PDF."}</p>
