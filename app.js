@@ -315,17 +315,58 @@ $("#forgotBtn").onclick = () => toast("Username-based accounts use internal emai
 
 async function loadProfile(user) {
   const userSnap = await getDoc(doc(db, "users", user.uid));
+
+  let userData;
+
   if (userSnap.exists()) {
-    const data = userSnap.data();
-    const username = data.username || data.displayName || "Student";
-    return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
+    userData = userSnap.data();
+  } else {
+    const username = user.email?.split("@")[0] || "student";
+
+    userData = {
+      displayName: username,
+      username,
+      createdAt: serverTimestamp()
+    };
+
+    await setDoc(doc(db, "users", user.uid), userData);
   }
-  const authUser = user.email?.split("@")[0] || "student";
-  const username = authUser;
-  await setDoc(doc(db, "users", user.uid), {
-    displayName: username, username, createdAt: serverTimestamp()
-  });
-  return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
+
+  const username = userData.username || userData.displayName || "Student";
+
+  const publicSnap = await getDoc(
+    doc(db, "publicProfiles", user.uid)
+  );
+
+  const publicData = publicSnap.exists()
+    ? publicSnap.data()
+    : {};
+
+  const displayName =
+    publicData.displayName ||
+    userData.displayName ||
+    username;
+
+  const photoFileId = publicData.photoFileId || "";
+
+  await setDoc(
+    doc(db, "publicProfiles", user.uid),
+    {
+      uid: user.uid,
+      username,
+      displayName,
+      photoFileId,
+      updatedAt: serverTimestamp()
+    }
+  );
+
+  return {
+    uid: user.uid,
+    username,
+    displayName,
+    photoFileId,
+    role: usernameKey(username) === "anzz" ? "admin" : "student"
+  };
 }
 
 onAuthStateChanged(auth, async user => {
