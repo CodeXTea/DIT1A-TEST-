@@ -426,7 +426,24 @@ onAuthStateChanged(auth, async user => {
     current = await loadProfile(user);
     $("#authView").classList.add("hidden");
     $("#appView").classList.remove("hidden");
-    publicProfileCache.set(current.uid, {   uid: current.uid,   username: current.username,   displayName: current.displayName,   photoFileId: current.photoFileId });  renderTopAvatar();
+    
+publicProfileCache.set(current.uid, {
+  uid: current.uid,
+  username: current.username,
+  displayName: current.displayName,
+  photoFileId: current.photoFileId
+});
+
+if (current.photoFileId) {
+  try {
+    await getProfilePhotoUrl(current.photoFileId);
+  } catch (error) {
+    console.warn("Unable to load own profile picture:", error);
+  }
+}
+
+renderTopAvatar();
+
     $("#adminAction").classList.toggle("hidden", current.role !== "admin");
     await loadBookmarks();
     render();
