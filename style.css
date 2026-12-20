@@ -73,12 +73,7 @@
   }
 }
 
-```css
-/* =========================================
-   PROFILE PICTURE DESIGN
-========================================= */
 
-/* Header avatar */
 .avatar {
   overflow: hidden;
   display: grid;
@@ -188,4 +183,4 @@
     flex-basis: 30px;
   }
 }
-```
+
