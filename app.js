@@ -520,25 +520,30 @@ async function toggleBookmark(itemId) {
 }
 async function deleteItem(id) {
   const item = currentItems.find(x => x.id === id);
-  if (!item || (item.ownerUid !== current.uid && current.role !== "admin")) return toast("You can only delete your own content.");
-  if (!confirm("Delete this content permanently?")) return;
-  try {
-    await deleteDoc(doc(db, page, id));
-    if (item.fileId && item.fileOwnerUid === current.uid) {
-      try {
-        await deletePrivateFile(item.fileId);
-      } catch (fileError) {
-        console.warn("Attachment cleanup failed:", fileError);
-        toast("Content deleted. Its attachment may need admin cleanup.");
-        renderItems();
-        return;
-      }
-    }
-    toast("Content deleted.");
-    renderItems();
-  } catch (error) { explainAuthError(error); }
-}
 
+  if (!item || (item.ownerUid !== current.uid && current.role !== "admin")) {
+    return toast("You can only delete your own content.");
+  }
+
+  if (!confirm("Delete this content permanently?")) return;
+
+  try {
+    // Delete the Google Drive attachment first.
+    if (item.fileId) {
+      await deletePrivateFile(item.fileId);
+    }
+
+    // Delete the Firestore content only after file deletion succeeds.
+    await deleteDoc(doc(db, page, id));
+
+    toast("Content and attachment deleted.");
+    renderItems();
+
+  } catch (error) {
+    console.error("Delete failed:", error);
+    toast(error.message || "Unable to delete content.");
+  }
+}
 async function openAnnouncements() {
   try {
     const snap = await getDocs(collection(db, "announcements"));
