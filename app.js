@@ -460,7 +460,7 @@ function openItemEditor(id = null) {
       <label>${t("title")}</label><input class="field" name="title" required maxlength="100" value="${safe(item?.title || "")}">
       <label>Subject</label><input class="field" name="category" required maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
       <label>Course Code</label><input class="field" name="courseCode" required maxlength="30" value="${safe(item?.courseCode || "")}" placeholder="e.g. DFC10273">
-      <label>${t("description")}</label><textarea class="field" name="description" required>${safe(item?.description || "")}</textarea>
+      <label>${t("description")}</label> <textarea   class="field"   name="description"   placeholder="Optional — add extra details if needed" >${safe(item?.description || "")}</textarea>${safe(item?.description || "")}</textarea>
       <label>Attachment (image or PDF, maximum 25 MB)</label>
       <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf">
       <p class="tiny muted" id="uploadStatus">${item?.fileName ? `Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it.` : "Optional. Supported: JPG, PNG, WEBP, GIF and PDF."}</p>
@@ -565,22 +565,63 @@ async function toggleBookmark(itemId) {
     renderItems();
   } catch (error) { explainAuthError(error); }
 }
+
+function confirmDeleteDialog() {
+  return new Promise(resolve => {
+    const finish = value => {
+      closeModal();
+      $("#modalClose").onclick = closeModal;
+      $("#modalBackdrop").onclick = e => {
+        if (e.target.id === "modalBackdrop") closeModal();
+      };
+      resolve(value);
+    };
+
+    showModal("Confirm deletion", `
+      <div class="confirm-dialog">
+        <div class="confirm-icon">!</div>
+        <h3>Delete this content?</h3>
+        <p>
+          This action cannot be undone.
+          The content and its attachment will be permanently deleted.
+        </p>
+        <div class="confirm-actions">
+          <button class="secondary" id="cancelDelete" type="button">
+            Cancel
+          </button>
+          <button class="confirm-danger" id="confirmDelete" type="button">
+            Delete permanently
+          </button>
+        </div>
+      </div>
+    `);
+
+    $("#cancelDelete").onclick = () => finish(false);
+    $("#confirmDelete").onclick = () => finish(true);
+    $("#modalClose").onclick = () => finish(false);
+
+    $("#modalBackdrop").onclick = e => {
+      if (e.target.id === "modalBackdrop") finish(false);
+    };
+  });
+}
+
 async function deleteItem(id) {
   const item = currentItems.find(x => x.id === id);
 
-  if (!item || (item.ownerUid !== current.uid && current.role !== "admin")) {
+  if (!item ||
+      (item.ownerUid !== current.uid && current.role !== "admin")) {
     return toast("You can only delete your own content.");
   }
 
-  if (!confirm("Delete this content permanently?")) return;
+  const confirmed = await confirmDeleteDialog();
+  if (!confirmed) return;
 
   try {
-    // Delete the Google Drive attachment first.
     if (item.fileId) {
       await deletePrivateFile(item.fileId);
     }
 
-    // Delete the Firestore content only after file deletion succeeds.
     await deleteDoc(doc(db, page, id));
 
     toast("Content and attachment deleted.");
@@ -591,6 +632,7 @@ async function deleteItem(id) {
     toast(error.message || "Unable to delete content.");
   }
 }
+
 async function openAnnouncements() {
   try {
     const snap = await getDocs(collection(db, "announcements"));
