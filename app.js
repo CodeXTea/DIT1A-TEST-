@@ -69,6 +69,101 @@ async function downloadPrivateFile(fileId, fileName) {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
 }
 
+
+const publicProfileCache = new Map();
+const profilePhotoUrls = new Map();
+
+async function getProfilePhotoUrl(fileId) {
+  if (!fileId) return "";
+
+  if (profilePhotoUrls.has(fileId)) {
+    return profilePhotoUrls.get(fileId);
+  }
+
+  const response = await workerRequest(
+    `/files/${encodeURIComponent(fileId)}`
+  );
+
+  if (!response.ok) {
+    throw new Error("Unable to load profile picture.");
+  }
+
+  const blob = await response.blob();
+
+  if (!blob.type.startsWith("image/")) {
+    throw new Error("Profile file is not a valid image.");
+  }
+
+  const url = URL.createObjectURL(blob);
+  profilePhotoUrls.set(fileId, url);
+
+  return url;
+}
+
+async function loadPublicProfile(uid) {
+  if (publicProfileCache.has(uid)) {
+    return publicProfileCache.get(uid);
+  }
+
+  const snap = await getDoc(doc(db, "publicProfiles", uid));
+
+  const profile = snap.exists()
+    ? snap.data()
+    : {
+        uid,
+        username: "Student",
+        displayName: "Student",
+        photoFileId: ""
+      };
+
+  publicProfileCache.set(uid, profile);
+  return profile;
+}
+
+function avatarMarkup(profile, fallback = "S", className = "student-avatar") {
+  const name = profile?.displayName || profile?.username || fallback;
+  const fileId = profile?.photoFileId || "";
+  const photoUrl = fileId ? profilePhotoUrls.get(fileId) : "";
+
+  return photoUrl
+    ? `<img class="${className}" src="${safe(photoUrl)}" alt="${safe(name)}">`
+    : `<span class="${className} avatar-fallback">${safe(name[0]?.toUpperCase() || fallback)}</span>`;
+}
+
+function renderTopAvatar() {
+  const button = $("#avatarBtn");
+  if (!button || !current) return;
+
+  const name = current.displayName || current.username;
+
+  button.innerHTML = avatarMarkup(
+    current,
+    name[0]?.toUpperCase() || "S",
+    "top-avatar-image"
+  );
+
+  button.title = name;
+}
+
+async function prepareItemProfiles(items) {
+  const ownerIds = [...new Set(
+    items.map(item => item.ownerUid).filter(Boolean)
+  )];
+
+  await Promise.all(ownerIds.map(async uid => {
+    try {
+      const profile = await loadPublicProfile(uid);
+
+      if (profile.photoFileId) {
+        await getProfilePhotoUrl(profile.photoFileId);
+      }
+    } catch (error) {
+      console.warn("Unable to load student profile:", uid, error);
+    }
+  }));
+}
+
+
 let current = null;
 let registrationInProgress = false;
 let authMode = "login";
