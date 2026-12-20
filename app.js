@@ -1,4 +1,3 @@
-
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
 import {
   getAuth, setPersistence, browserLocalPersistence, browserSessionPersistence,
@@ -35,7 +34,7 @@ async function workerRequest(path, options = {}) {
   const idToken = await auth.currentUser.getIdToken();
   const headers = new Headers(options.headers || {});
 
-  headers.set("Authorization", `Bearer ${idToken}`);
+  headers.set("Authorization",  Bearer ${idToken} );
 
   return fetch(`${FILES_API}${path}`, {
     ...options,
@@ -1091,7 +1090,7 @@ async function renderBookmarks() {
 
     await prepareItemProfiles(savedItems);
 
-    container.innerHTML = `
+    container.innerHTML = 
       <div class="section-head">
         <h1>Bookmarks</h1>
       </div>
@@ -1100,11 +1099,11 @@ async function renderBookmarks() {
         savedItems.length
           ? `<div class="item-list">
               ${savedItems.map(itemCard).join("")}
-            </div>`
-          : `<div class="empty">
+            </div>
+          : <div class="empty">
               <strong>No bookmarks yet</strong>
               Saved materials will appear here.
-            </div>`
+            </div>
       }
     `;
 
@@ -1146,12 +1145,12 @@ async function renderBookmarks() {
   } catch (error) {
     console.error(error);
 
-    container.innerHTML = `
+    container.innerHTML = 
       <div class="empty">
         <strong>Unable to load bookmarks</strong>
         ${safe(error.message)}
       </div>
-    `;
+    ;
   }
 }
 
@@ -1182,7 +1181,7 @@ function itemCard(item) {
     "item-owner-avatar"
   );
 
-  return `
+  return 
     <article class="item-card">
 
       <h3>${safe(item.title)}</h3>
@@ -1265,7 +1264,7 @@ function itemCard(item) {
 
       </div>
     </article>
-  `;
+  ;
 }
 
 /* =========================================
@@ -1294,7 +1293,7 @@ function openItemEditor(id = null) {
 
   showModal(
     item ? "Edit content" : `Create ${page}`,
-    `
+    
       <form id="itemForm">
 
         <label>${t("title")}</label>
@@ -1359,7 +1358,7 @@ function openItemEditor(id = null) {
         </button>
 
       </form>
-    `
+    
   );
 
   $("#itemForm").onsubmit = async e => {
@@ -1609,7 +1608,7 @@ function confirmDeleteDialog() {
 
     showModal(
       "Confirm deletion",
-      `
+      
         <div class="confirm-dialog">
 
           <div class="confirm-icon">!</div>
@@ -1715,7 +1714,7 @@ async function openProfile() {
 
   showModal(
     t("profile"),
-    `
+    
       <form id="profileForm" class="profile-editor">
 
         <div class="profile-photo-area">
@@ -1966,7 +1965,7 @@ async function openProfile() {
 function openSettings() {
   showModal(
     t("settings"),
-    `
+    
       <form id="passwordForm">
 
         <label>New password (minimum 6 characters)</label>
@@ -2086,7 +2085,7 @@ async function openAdmin() {
 
   showModal(
     t("admin"),
-    `
+    
       <p>
         Admin controls are protected by Firestore Security Rules.
       </p>
@@ -2175,4 +2174,3 @@ async function openAdmin() {
 
 applyTheme();
 setAuthMode("login");
-```
