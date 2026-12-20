@@ -1,30 +1,12 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-
 import {
-  getAuth,
-  setPersistence,
-  browserLocalPersistence,
-  browserSessionPersistence,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  onAuthStateChanged,
-  signOut,
-  updatePassword
+  getAuth, setPersistence, browserLocalPersistence, browserSessionPersistence,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged,
+  signOut, updatePassword
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-
 import {
-  getFirestore,
-  doc,
-  getDoc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  collection,
-  getDocs,
-  query,
-  where,
-  orderBy,
-  serverTimestamp
+  getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
+  getDocs, query, where, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -50,8 +32,8 @@ async function workerRequest(path, options = {}) {
   if (!auth.currentUser) throw new Error("Please log in first.");
   const idToken = await auth.currentUser.getIdToken();
   const headers = new Headers(options.headers || {});
-  headers.set("Authorization", Bearer ${idToken});
-  return fetch(${FILES_API}${path}, { ...options, headers });
+  headers.set("Authorization", `Bearer ${idToken}`);
+  return fetch(`${FILES_API}${path}`, { ...options, headers });
 }
 
 async function uploadPrivateFile(file) {
@@ -59,22 +41,22 @@ async function uploadPrivateFile(file) {
   form.append("file", file);
   const response = await workerRequest("/files", { method: "POST", body: form });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || Upload failed (${response.status}).);
+  if (!response.ok) throw new Error(result.error || `Upload failed (${response.status}).`);
   return result;
 }
 
 async function deletePrivateFile(fileId) {
   if (!fileId) return;
-  const response = await workerRequest(/files/${encodeURIComponent(fileId)}, { method: "DELETE" });
+  const response = await workerRequest(`/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || File deletion failed (${response.status}).);
+  if (!response.ok) throw new Error(result.error || `File deletion failed (${response.status}).`);
 }
 
 async function downloadPrivateFile(fileId, fileName) {
-  const response = await workerRequest(/files/${encodeURIComponent(fileId)});
+  const response = await workerRequest(`/files/${encodeURIComponent(fileId)}`);
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
-    throw new Error(result.error || Download failed (${response.status}).);
+    throw new Error(result.error || `Download failed (${response.status}).`);
   }
   const blob = await response.blob();
   const objectUrl = URL.createObjectURL(blob);
@@ -86,139 +68,6 @@ async function downloadPrivateFile(fileId, fileName) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
 }
-
-
-const publicProfileCache = new Map();
-const profilePhotoUrls = new Map();
-
-async function getProfilePhotoUrl(fileId) {
-  if (!fileId) return "";
-
-  if (profilePhotoUrls.has(fileId)) {
-    return profilePhotoUrls.get(fileId);
-  }
-
-  const response = await workerRequest(
-    /files/${encodeURIComponent(fileId)}
-  );
-
-  if (!response.ok) {
-    throw new Error("Unable to load profile picture.");
-  }
-
-  const blob = await response.blob();
-
-  if (!blob.type.startsWith("image/")) {
-    throw new Error("Profile file is not a valid image.");
-  }
-
-  const url = URL.createObjectURL(blob);
-  profilePhotoUrls.set(fileId, url);
-
-  return url;
-}
-
-async function loadPublicProfile(uid) {
-  if (publicProfileCache.has(uid)) {
-    return publicProfileCache.get(uid);
-  }
-
-  const snap = await getDoc(doc(db, "publicProfiles", uid));
-
-  const profile = snap.exists()
-    ? snap.data()
-    : {
-        uid,
-        username: "Student",
-        displayName: "Student",
-        photoFileId: ""
-      };
-
-  publicProfileCache.set(uid, profile);
-  return profile;
-}
-
-function avatarMarkup(profile, fallback = "S", className = "student-avatar") {
-  const name = profile?.displayName || profile?.username || fallback;
-  const fileId = profile?.photoFileId || "";
-  const photoUrl = fileId ? profilePhotoUrls.get(fileId) : "";
-
-  return photoUrl
-    ? <img class="${className}" src="${safe(photoUrl)}" alt="${safe(name)}">
-    : <span class="${className} avatar-fallback">${safe(name[0]?.toUpperCase() || fallback)}</span>;
-}
-
-function renderTopAvatar() {
-  const button = $("#avatarBtn");
-  if (!button || !current) return;
-
-  const name = current.displayName || current.username;
-
-  button.innerHTML = avatarMarkup(
-    current,
-    name[0]?.toUpperCase() || "S",
-    "top-avatar-image"
-  );
-
-  button.title = name;
-}
-
-async function prepareItemProfiles(items) {
-  const ownerIds = [...new Set(
-    items.map(item => item.ownerUid).filter(Boolean)
-  )];
-
-  await Promise.all(ownerIds.map(async uid => {
-    try {
-      const profile = await loadPublicProfile(uid);
-
-      if (profile.photoFileId) {
-        await getProfilePhotoUrl(profile.photoFileId);
-      }
-    } catch (error) {
-      console.warn("Unable to load student profile:", uid, error);
-    }
-  }));
-}
-
-
-// Profile picture cache
-const profilePhotoUrlCache = new Map();
-
-// Retrieve profile information visible to signed-in students.
-async function getPublicProfile(uid) {
-  if (!uid) return null;
-
-  if (publicProfileCache.has(uid)) {
-    return publicProfileCache.get(uid);
-  }
-
-  const snap = await getDoc(doc(db, "publicProfiles", uid));
-  const profile = snap.exists() ? snap.data() : null;
-
-  publicProfileCache.set(uid, profile);
-  return profile;
-}
-
-// Clear cached image URLs when a profile picture is replaced.
-function clearProfilePhotoCache(fileId) {
-  if (!fileId || !profilePhotoUrlCache.has(fileId)) return;
-
-  URL.revokeObjectURL(profilePhotoUrlCache.get(fileId));
-  profilePhotoUrlCache.delete(fileId);
-}
-
-// Load a private profile image through the authenticated Worker.
-
-
-// Clear cached image URLs when a profile picture is replaced.
-function clearProfilePhotoCache(fileId) {
-  if (!fileId || !profilePhotoUrlCache.has(fileId)) return;
-
-  URL.revokeObjectURL(profilePhotoUrlCache.get(fileId));
-  profilePhotoUrlCache.delete(fileId);
-}
-
 
 let current = null;
 let registrationInProgress = false;
@@ -256,7 +105,7 @@ const tr = {
 const t = k => (tr[prefs.lang] || tr.en)[k] || k;
 const safe = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const usernameKey = s => s.trim().toLowerCase();
-const authEmail = s => ${usernameKey(s)}@${USER_DOMAIN};
+const authEmail = s => `${usernameKey(s)}@${USER_DOMAIN}`;
 
 function toast(message) {
   const el = $("#toast");
@@ -371,63 +220,17 @@ $("#forgotBtn").onclick = () => toast("Username-based accounts use internal emai
 
 async function loadProfile(user) {
   const userSnap = await getDoc(doc(db, "users", user.uid));
-
-  let data;
-
   if (userSnap.exists()) {
-    data = userSnap.data();
-  } else {
-    const username = user.email?.split("@")[0] || "student";
-
-    data = {
-      username,
-      displayName: username
-    };
-
-    await setDoc(doc(db, "users", user.uid), {
-      displayName: username,
-      username,
-      createdAt: serverTimestamp()
-    });
+    const data = userSnap.data();
+    const username = data.username || data.displayName || "Student";
+    return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
   }
-
-  const username = data.username || data.displayName || "Student";
-
-  const publicSnap = await getDoc(
-    doc(db, "publicProfiles", user.uid)
-  );
-
-  const publicData = publicSnap.exists()
-    ? publicSnap.data()
-    : {};
-
-  const displayName =
-    publicData.displayName ||
-    data.displayName ||
-    username;
-
-  const photoFileId = publicData.photoFileId || "";
-
-  await setDoc(
-    doc(db, "publicProfiles", user.uid),
-    {
-      uid: user.uid,
-      username,
-      displayName,
-      photoFileId,
-      updatedAt: serverTimestamp()
-    }
-  );
-
-  return {
-    uid: user.uid,
-    username,
-    displayName,
-    photoFileId,
-    role: usernameKey(username) === "anzz"
-      ? "admin"
-      : "student"
-  };
+  const authUser = user.email?.split("@")[0] || "student";
+  const username = authUser;
+  await setDoc(doc(db, "users", user.uid), {
+    displayName: username, username, createdAt: serverTimestamp()
+  });
+  return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
 }
 
 onAuthStateChanged(auth, async user => {
@@ -444,24 +247,7 @@ onAuthStateChanged(auth, async user => {
     current = await loadProfile(user);
     $("#authView").classList.add("hidden");
     $("#appView").classList.remove("hidden");
-    
-publicProfileCache.set(current.uid, {
-  uid: current.uid,
-  username: current.username,
-  displayName: current.displayName,
-  photoFileId: current.photoFileId
-});
-
-if (current.photoFileId) {
-  try {
-    await getProfilePhotoUrl(current.photoFileId);
-  } catch (error) {
-    console.warn("Unable to load own profile picture:", error);
-  }
-}
-
-renderTopAvatar();
-
+    $("#avatarBtn").textContent = current.username[0].toUpperCase();
     $("#adminAction").classList.toggle("hidden", current.role !== "admin");
     await loadBookmarks();
     render();
@@ -516,7 +302,7 @@ else renderDashboard();
 }
 
 function renderDashboard() {
-  $("#pageContent").innerHTML = 
+  $("#pageContent").innerHTML = `
     <div class="welcome">
       <div class="eyebrow">DIT STUDENT HUB</div>
       <h1>${t("welcome")}, ${safe(current.username)}.</h1>
@@ -529,7 +315,7 @@ function renderDashboard() {
       <div class="quick-card" data-go="notes"><div class="quick-icon">▧</div><h3>${t("notes")}</h3><p>Browse study notes.</p></div>
       <div class="quick-card" data-go="resources"><div class="quick-icon">↗</div><h3>${t("resources")}</h3><p>Explore useful learning materials.</p></div>
     </div>
-    <div style="margin-top:18px"><button class="secondary" id="announcementLink">${t("announcements")} →</button></div>;
+    <div style="margin-top:18px"><button class="secondary" id="announcementLink">${t("announcements")} →</button></div>`;
   $$("[data-go]").forEach(el => el.onclick = () => go(el.dataset.go));
   $("#announcementLink").onclick = openAnnouncements;
   updateClock();
@@ -551,20 +337,18 @@ async function fetchItems(type) {
 }
 async function renderItems() {
   const type = page;
-  $("#pageContent").innerHTML = <div class="empty"><strong>Loading...</strong>Please wait.</div>;
+  $("#pageContent").innerHTML = `<div class="empty"><strong>Loading...</strong>Please wait.</div>`;
   try {
     let items = await fetchItems(type);
-currentItems = items;
-
-await prepareItemProfiles(items);
+    currentItems = items;
     const q = contentFilter.q.toLowerCase();
-    items = items.filter(i => ${i.title || ""} ${i.category || ""} ${i.courseCode || ""} ${i.description || ""}.toLowerCase().includes(q));
+    items = items.filter(i => `${i.title || ""} ${i.category || ""} ${i.courseCode || ""} ${i.description || ""}`.toLowerCase().includes(q));
     items.sort((a,b) => contentFilter.sort === "az"
       ? String(a.title).localeCompare(String(b.title))
       : contentFilter.sort === "oldest"
         ? (a.createdMs || 0) - (b.createdMs || 0)
         : (b.createdMs || 0) - (a.createdMs || 0));
-    $("#pageContent").innerHTML = 
+    $("#pageContent").innerHTML = `
       <div class="section-head">
         <h1>${t(type)}</h1>
         <div class="toolbar">
@@ -577,8 +361,8 @@ await prepareItemProfiles(items);
           <button class="primary" id="addItem">＋ ${t("add")}</button>
         </div>
       </div>
-      ${items.length ? <div class="item-list">${items.map(itemCard).join("")}</div> :
-        <div class="empty"><strong>${t("emptyTitle")}</strong>${t("emptyText")}</div>};
+      ${items.length ? `<div class="item-list">${items.map(itemCard).join("")}</div>` :
+        `<div class="empty"><strong>${t("emptyTitle")}</strong>${t("emptyText")}</div>`}`;
     $("#searchBox").oninput = e => { contentFilter.q = e.target.value; renderItems(); };
     $("#sortSelect").onchange = e => { contentFilter.sort = e.target.value; renderItems(); };
     if ($("#addItem")) $("#addItem").onclick = () => openItemEditor();
@@ -602,12 +386,12 @@ await prepareItemProfiles(items);
     $$("[data-delete]").forEach(b => b.onclick = () => deleteItem(b.dataset.delete));
   } catch (error) {
     console.error(error);
-    $("#pageContent").innerHTML = <div class="empty"><strong>Unable to load content</strong>${safe(error.message)}</div>;
+    $("#pageContent").innerHTML = `<div class="empty"><strong>Unable to load content</strong>${safe(error.message)}</div>`;
   }
 }
 async function renderBookmarks() {
   const container = $("#pageContent");
-  container.innerHTML = <div class="empty"><strong>Loading...</strong>Please wait.</div>;
+  container.innerHTML = `<div class="empty"><strong>Loading...</strong>Please wait.</div>`;
 
   try {
     const types = ["homework", "notes", "resources"];
@@ -617,12 +401,12 @@ async function renderBookmarks() {
     const savedItems = allItems.filter(item => userBookmarks.has(item.id));
     currentItems = savedItems;
 
-    container.innerHTML = 
+    container.innerHTML = `
       <div class="section-head">
         <h1>Bookmarks</h1>
       </div>
       ${savedItems.length
-        ? <div class="item-list">${savedItems.map(item => 
+        ? `<div class="item-list">${savedItems.map(item => `
           <article class="item-card">
             <h3>${safe(item.title)}</h3>
             <div class="item-meta">${safe(item.category || "General")} · ${safe(item.owner || "Admin")}</div>
@@ -632,10 +416,10 @@ async function renderBookmarks() {
               <button class="small-btn" data-bookmark="${safe(item.id)}">★ Remove</button>
             </div>
           </article>
-        ).join("")}</div>
-        : <div class="empty"><strong>No bookmarks yet</strong>Saved materials will appear here.</div>
+        `).join("")}</div>`
+        : `<div class="empty"><strong>No bookmarks yet</strong>Saved materials will appear here.</div>`
       }
-    ;
+    `;
 
     $$("[data-open]").forEach(button => {
       button.onclick = () => viewItem(button.dataset.open);
@@ -647,83 +431,41 @@ async function renderBookmarks() {
 
   } catch (error) {
     console.error(error);
-    container.innerHTML = <div class="empty"><strong>Unable to load bookmarks</strong>${safe(error.message)}</div>;
+    container.innerHTML = `<div class="empty"><strong>Unable to load bookmarks</strong>${safe(error.message)}</div>`;
   }
 }
 
 function itemCard(item) {
   const mine = item.ownerUid === current.uid || current.role === "admin";
   const saved = userBookmarks.has(item.id);
-
-  const profile = item.ownerUid
-    ? publicProfileCache.get(item.ownerUid)
-    : null;
-
-  const ownerName =
-    profile?.displayName ||
-    profile?.username ||
-    item.owner ||
-    "Admin";
-
-  const avatar = avatarMarkup(
-    profile,
-    ownerName[0]?.toUpperCase() || "S",
-    "item-owner-avatar"
-  );
-
-  return <article class="item-card">
+  return `<article class="item-card">
     <h3>${safe(item.title)}</h3>
-
-    <div class="item-meta">
-      ${safe(item.category || "General")}
-      ${item.courseCode ? · ${safe(item.courseCode)} : ""}
-      · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}
-    </div>
-
-    <div class="item-owner">
-      ${avatar}
-      <span>${safe(ownerName)}</span>
-    </div>
-
+    <div class="item-meta">${safe(item.category || "General")} ${item.courseCode ? `· ${safe(item.courseCode)}` : ""} · ${safe(item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</div>
     <p>${safe(item.description || "")}</p>
-
-    ${item.fileName
-      ? <div class="item-meta">Attachment: ${safe(item.fileName)}</div>
-      : ""}
-
+    ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
     <div class="item-actions">
       <button class="small-btn" data-open="${safe(item.id)}">Open</button>
-
-      ${item.fileId || item.fileUrl
-        ? <button class="small-btn" data-download="${safe(item.id)}">Download attachment</button>
-        : ""}
-
-      <button class="small-btn" data-bookmark="${safe(item.id)}">
-        ${saved ? "★ Saved" : "☆ Save"}
-      </button>
-
-      ${mine
-        ? <button class="small-btn" data-edit="${safe(item.id)}">Edit</button>
-           <button class="small-btn" data-delete="${safe(item.id)}">Delete</button>
-        : ""}
+      ${item.fileId || item.fileUrl ? `<button class="small-btn" data-download="${safe(item.id)}">Download attachment</button>` : ""}
+      <button class="small-btn" data-bookmark="${safe(item.id)}">${saved ? "★ Saved" : "☆ Save"}</button>
+      ${mine ? `<button class="small-btn" data-edit="${safe(item.id)}">Edit</button><button class="small-btn" data-delete="${safe(item.id)}">Delete</button>` : ""}
     </div>
-  </article>;
+  </article>`;
 }
 function openItemEditor(id = null) {
   if (!current) return toast("Please log in first.");
   const item = currentItems.find(x => x.id === id);
   if (id && (!item || (item.ownerUid !== current.uid && current.role !== "admin"))) return toast("You can only edit your own content.");
-  showModal(item ? "Edit content" : Create ${page}, 
+  showModal(item ? "Edit content" : `Create ${page}`, `
     <form id="itemForm">
       <label>${t("title")}</label><input class="field" name="title" required maxlength="100" value="${safe(item?.title || "")}">
       <label>Subject</label><input class="field" name="category" required maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
       <label>Course Code</label><input class="field" name="courseCode" required maxlength="30" value="${safe(item?.courseCode || "")}" placeholder="e.g. DFC10273">
-      <label>${t("description")}</label> <textarea class="field" name="description" placeholder="Optional — add extra details if needed">${safe(item?.description || "")}</textarea>
+      <label>${t("description")}</label><textarea class="field" name="description" placeholder="Optional — add extra details if needed">${safe(item?.description || "")}</textarea>
       <label>Attachment (image or PDF, maximum 25 MB)</label>
       <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf">
-      <p class="tiny muted" id="uploadStatus">${item?.fileName ? Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it. : "Optional. Supported: JPG, PNG, WEBP, GIF and PDF."}</p>
+      <p class="tiny muted" id="uploadStatus">${item?.fileName ? `Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it.` : "Optional. Supported: JPG, PNG, WEBP, GIF and PDF."}</p>
       <button class="primary full" id="saveItemButton" type="submit">${t("save")}</button>
-    </form>);
+    </form>`);
   $("#itemForm").onsubmit = async e => {
     e.preventDefault();
     const submitButton = $("#saveItemButton");
@@ -792,11 +534,11 @@ function viewItem(id) {
   const item = currentItems.find(x => x.id === id);
   if (!item) return;
   const attachment = item.fileId
-    ? <p><button class="secondary" id="downloadModalAttachment" type="button">${safe(item.fileName || "Download attachment")}</button></p>
+    ? `<p><button class="secondary" id="downloadModalAttachment" type="button">${safe(item.fileName || "Download attachment")}</button></p>`
     : item.fileUrl && /^https?:\/\//i.test(item.fileUrl)
-      ? <p><a href="${safe(item.fileUrl)}" target="_blank" rel="noopener noreferrer">${safe(item.fileName || "Open / Download file")}</a></p>
+      ? `<p><a href="${safe(item.fileUrl)}" target="_blank" rel="noopener noreferrer">${safe(item.fileName || "Open / Download file")}</a></p>`
       : "";
-  showModal(item.title, <p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><p>${safe(item.description || "No description.")}</p>${attachment});
+  showModal(item.title, `<p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><p>${safe(item.description || "No description.")}</p>${attachment}`);
   const downloadButton = $("#downloadModalAttachment");
   if (downloadButton) downloadButton.onclick = async () => {
     try {
@@ -810,7 +552,7 @@ function viewItem(id) {
   };
 }
 async function toggleBookmark(itemId) {
-  const bookmarkId = ${current.uid}_${itemId};
+  const bookmarkId = `${current.uid}_${itemId}`;
   const ref = doc(db, "bookmarks", bookmarkId);
   try {
     if (userBookmarks.has(itemId)) {
@@ -823,52 +565,36 @@ async function toggleBookmark(itemId) {
     renderItems();
   } catch (error) { explainAuthError(error); }
 }
-
 function confirmDeleteDialog() {
   return new Promise(resolve => {
     const finish = value => {
       closeModal();
       $("#modalClose").onclick = closeModal;
-      $("#modalBackdrop").onclick = e => {
-        if (e.target.id === "modalBackdrop") closeModal();
-      };
+      $("#modalBackdrop").onclick = e => { if (e.target.id === "modalBackdrop") closeModal(); };
       resolve(value);
     };
-
-    showModal("Confirm deletion", 
+    showModal("Confirm deletion", `
       <div class="confirm-dialog">
-        <div class="confirm-icon">!</div>
+        <div class="confirm-icon" aria-hidden="true">!</div>
         <h3>Delete this content?</h3>
-        <p>
-          This action cannot be undone.
-          The content and its attachment will be permanently deleted.
-        </p>
+        <p>This action cannot be undone. The content and its attachment will be permanently deleted.</p>
         <div class="confirm-actions">
-          <button class="secondary" id="cancelDelete" type="button">
-            Cancel
-          </button>
-          <button class="confirm-danger" id="confirmDelete" type="button">
-            Delete permanently
-          </button>
+          <button class="secondary" id="cancelDelete" type="button">Cancel</button>
+          <button class="confirm-danger" id="confirmDelete" type="button">Delete permanently</button>
         </div>
       </div>
-    );
-
+    `);
     $("#cancelDelete").onclick = () => finish(false);
     $("#confirmDelete").onclick = () => finish(true);
     $("#modalClose").onclick = () => finish(false);
-
-    $("#modalBackdrop").onclick = e => {
-      if (e.target.id === "modalBackdrop") finish(false);
-    };
+    $("#modalBackdrop").onclick = e => { if (e.target.id === "modalBackdrop") finish(false); };
   });
 }
 
 async function deleteItem(id) {
   const item = currentItems.find(x => x.id === id);
 
-  if (!item ||
-      (item.ownerUid !== current.uid && current.role !== "admin")) {
+  if (!item || (item.ownerUid !== current.uid && current.role !== "admin")) {
     return toast("You can only delete your own content.");
   }
 
@@ -876,10 +602,12 @@ async function deleteItem(id) {
   if (!confirmed) return;
 
   try {
+    // Delete the Google Drive attachment first.
     if (item.fileId) {
       await deletePrivateFile(item.fileId);
     }
 
+    // Delete the Firestore content only after file deletion succeeds.
     await deleteDoc(doc(db, page, id));
 
     toast("Content and attachment deleted.");
@@ -890,7 +618,6 @@ async function deleteItem(id) {
     toast(error.message || "Unable to delete content.");
   }
 }
-
 async function openAnnouncements() {
   try {
     const snap = await getDocs(collection(db, "announcements"));
@@ -898,188 +625,20 @@ async function openAnnouncements() {
     snap.forEach(d => rows.push({ id:d.id, ...d.data() }));
     rows.sort((a,b) => (b.createdMs || 0) - (a.createdMs || 0));
     showModal(t("announcements"), rows.length
-      ? rows.map(a => <div class="notice"><b>${safe(a.title)}</b><p>${safe(a.body || "")}</p><small>${a.createdMs ? new Date(a.createdMs).toLocaleString() : ""}</small></div>).join("")
-      : <div class="empty">${t("noAnnouncements")}</div>);
+      ? rows.map(a => `<div class="notice"><b>${safe(a.title)}</b><p>${safe(a.body || "")}</p><small>${a.createdMs ? new Date(a.createdMs).toLocaleString() : ""}</small></div>`).join("")
+      : `<div class="empty">${t("noAnnouncements")}</div>`);
   } catch (error) { explainAuthError(error); }
 }
 function openProfile() {
-  const name = current.displayName || current.username;
-
-  showModal(t("profile"), 
-    <div class="profile-editor">
-
-      <div class="profile-photo-preview" id="profilePhotoPreview">
-        ${avatarMarkup(current, name[0]?.toUpperCase() || "S", "profile-preview-image")}
-      </div>
-
-      <label>Profile picture</label>
-      <input
-        class="field"
-        type="file"
-        id="profilePhotoInput"
-        accept="image/jpeg,image/png,image/webp"
-      >
-
-      <p class="tiny muted">
-        JPG, PNG or WEBP. Maximum 5 MB.
-      </p>
-
-      <label>Display name</label>
-      <input
-        class="field"
-        id="profileDisplayName"
-        maxlength="40"
-        value="${safe(name)}"
-        required
-      >
-
-      <p>Account type:
-        <b>${current.role === "admin" ? "Administrator" : "Student"}</b>
-      </p>
-
-      <button class="primary full" id="saveProfileButton">
-        Save Profile
-      </button>
-
-    </div>
-  );
-
-  const photoInput = $("#profilePhotoInput");
-  const preview = $("#profilePhotoPreview");
-  const saveButton = $("#saveProfileButton");
-
-  let previewUrl = "";
-
-  photoInput.onchange = () => {
-    const file = photoInput.files[0];
-
-    if (!file) return;
-
-    if (file.size > 5 * 1024 * 1024) {
-      photoInput.value = "";
-      return toast("Image must not exceed 5 MB.");
-    }
-
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      photoInput.value = "";
-      return toast("Only JPG, PNG and WEBP images are supported.");
-    }
-
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-
-    previewUrl = URL.createObjectURL(file);
-
-    preview.innerHTML = 
-      <img
-        class="profile-preview-image"
-        src="${safe(previewUrl)}"
-        alt="New profile picture"
-      >
-    ;
-  };
-
-  saveButton.onclick = async () => {
-    const displayName = $("#profileDisplayName").value.trim();
-    const selectedFile = photoInput.files[0] || null;
-
-    if (!displayName) {
-      return toast("Please enter your display name.");
-    }
-
-    saveButton.disabled = true;
-
-    let uploaded = null;
-    const oldFileId = current.photoFileId || "";
-
-    try {
-      let photoFileId = oldFileId;
-
-      if (selectedFile) {
-        saveButton.textContent = "Uploading picture...";
-        uploaded = await uploadPrivateFile(selectedFile);
-        photoFileId = uploaded.file_id;
-      }
-
-      await setDoc(doc(db, "publicProfiles", current.uid), {
-        uid: current.uid,
-        username: current.username,
-        displayName,
-        photoFileId,
-        updatedAt: serverTimestamp()
-      });
-
-      await updateDoc(doc(db, "users", current.uid), {
-        displayName
-      });
-
-      current.displayName = displayName;
-      current.photoFileId = photoFileId;
-
-     
-publicProfileCache.set(current.uid, {
-  uid: current.uid,
-  username: current.username,
-  displayName,
-  photoFileId
-});
-
-if (photoFileId) {
-  try {
-    await getProfilePhotoUrl(photoFileId);
-  } catch (error) {
-    console.warn("Unable to load updated profile picture:", error);
-  }
-}
-
-if (oldFileId && oldFileId !== photoFileId) {
-  if (profilePhotoUrls.has(oldFileId)) {
-    URL.revokeObjectURL(profilePhotoUrls.get(oldFileId));
-    profilePhotoUrls.delete(oldFileId);
-  }
-
-  try {
-    await deletePrivateFile(oldFileId);
-  } catch (error) {
-    console.warn("Old profile picture cleanup failed:", error);
-  }
-}
-
-renderTopAvatar();
-
-      closeModal();
-
-      toast("Profile updated successfully.");
-
-      if (["homework", "notes", "resources"].includes(page)) {
-        renderItems();
-      }
-
-    } catch (error) {
-      console.error(error);
-
-      if (uploaded?.file_id) {
-        try {
-          await deletePrivateFile(uploaded.file_id);
-        } catch (cleanupError) {
-          console.warn("Uploaded picture cleanup failed:", cleanupError);
-        }
-      }
-
-      toast(error.message || "Unable to update profile.");
-
-    } finally {
-      saveButton.disabled = false;
-      saveButton.textContent = "Save Profile";
-    }
-  };
+  showModal(t("profile"), `<h3>${safe(current.username)}</h3><p>Account type: <b>${current.role === "admin" ? "Administrator" : "Student"}</b></p><p>Your account is connected to Firebase Authentication.</p>`);
 }
 function openSettings() {
-  showModal(t("settings"), <form id="passwordForm">
+  showModal(t("settings"), `<form id="passwordForm">
     <label>New password (minimum 6 characters)</label>
     <input class="field" type="password" name="password" minlength="6" required>
     <button class="primary full">Update password</button>
     <p class="tiny muted">If Firebase says the session is too old, log out and sign in again before changing the password.</p>
-  </form>);
+  </form>`);
   $("#passwordForm").onsubmit = async e => {
     e.preventDefault();
     const password = new FormData(e.target).get("password");
@@ -1097,7 +656,7 @@ async function openAdmin() {
     const snap = await getDocs(collection(db, type));
     counts[type] = snap.size;
   }
-  showModal(t("admin"), 
+  showModal(t("admin"), `
     <p>Admin controls are protected by Firestore Security Rules.</p>
     <div class="profile-stats">
       <div class="stat"><b>${counts.homework}</b>Homework</div>
@@ -1110,7 +669,7 @@ async function openAdmin() {
       <label>Message</label><textarea class="field" name="body" required></textarea>
       <button class="primary full">Publish announcement</button>
     </form>
-    <p class="tiny muted">To add homework, notes or resources, open the relevant section and choose Create new.</p>);
+    <p class="tiny muted">To add homework, notes or resources, open the relevant section and choose Create new.</p>`);
   $("#announcementForm").onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
