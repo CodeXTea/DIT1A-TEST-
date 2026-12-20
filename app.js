@@ -296,8 +296,9 @@ function render() {
   $$(".nav-item").forEach(button => button.classList.toggle("active", button.dataset.page === page));
   $("#topTitle").textContent = t(page);
   if (page === "dashboard") renderDashboard();
-  else if (["homework", "notes", "resources"].includes(page)) renderItems();
-  else renderDashboard();
+else if (page === "bookmarks") renderBookmarks();
+else if (["homework", "notes", "resources"].includes(page)) renderItems();
+else renderDashboard();
 }
 
 function renderDashboard() {
@@ -388,6 +389,52 @@ async function renderItems() {
     $("#pageContent").innerHTML = `<div class="empty"><strong>Unable to load content</strong>${safe(error.message)}</div>`;
   }
 }
+async function renderBookmarks() {
+  const container = $("#pageContent");
+  container.innerHTML = `<div class="empty"><strong>Loading...</strong>Please wait.</div>`;
+
+  try {
+    const types = ["homework", "notes", "resources"];
+    const results = await Promise.all(types.map(type => fetchItems(type)));
+    const allItems = results.flat();
+
+    const savedItems = allItems.filter(item => userBookmarks.has(item.id));
+    currentItems = savedItems;
+
+    container.innerHTML = `
+      <div class="section-head">
+        <h1>Bookmarks</h1>
+      </div>
+      ${savedItems.length
+        ? `<div class="item-list">${savedItems.map(item => `
+          <article class="item-card">
+            <h3>${safe(item.title)}</h3>
+            <div class="item-meta">${safe(item.category || "General")} · ${safe(item.owner || "Admin")}</div>
+            <p>${safe(item.description || "")}</p>
+            <div class="item-actions">
+              <button class="small-btn" data-open="${safe(item.id)}">Open</button>
+              <button class="small-btn" data-bookmark="${safe(item.id)}">★ Remove</button>
+            </div>
+          </article>
+        `).join("")}</div>`
+        : `<div class="empty"><strong>No bookmarks yet</strong>Saved materials will appear here.</div>`
+      }
+    `;
+
+    $$("[data-open]").forEach(button => {
+      button.onclick = () => viewItem(button.dataset.open);
+    });
+
+    $$("[data-bookmark]").forEach(button => {
+      button.onclick = () => toggleBookmark(button.dataset.bookmark);
+    });
+
+  } catch (error) {
+    console.error(error);
+    container.innerHTML = `<div class="empty"><strong>Unable to load bookmarks</strong>${safe(error.message)}</div>`;
+  }
+}
+
 function itemCard(item) {
   const mine = item.ownerUid === current.uid || current.role === "admin";
   const saved = userBookmarks.has(item.id);
