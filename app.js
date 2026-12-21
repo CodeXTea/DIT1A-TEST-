@@ -220,17 +220,30 @@ $("#forgotBtn").onclick = () => toast("Username-based accounts use internal emai
 
 async function loadProfile(user) {
   const userSnap = await getDoc(doc(db, "users", user.uid));
+
+  let username;
+
   if (userSnap.exists()) {
     const data = userSnap.data();
-    const username = data.username || data.displayName || "Student";
-    return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
+    username = data.username || data.displayName || "Student";
+  } else {
+    username = user.email?.split("@")[0] || "student";
+
+    await setDoc(doc(db, "users", user.uid), {
+      displayName: username,
+      username,
+      createdAt: serverTimestamp()
+    });
   }
-  const authUser = user.email?.split("@")[0] || "student";
-  const username = authUser;
-  await setDoc(doc(db, "users", user.uid), {
-    displayName: username, username, createdAt: serverTimestamp()
-  });
-  return { uid: user.uid, username, role: usernameKey(username) === "anzz" ? "admin" : "student" };
+
+  // Admin access is determined only by admins/{uid}, not by username.
+  const adminSnap = await getDoc(doc(db, "admins", user.uid));
+
+  return {
+    uid: user.uid,
+    username,
+    role: adminSnap.exists() ? "admin" : "student"
+  };
 }
 
 onAuthStateChanged(auth, async user => {

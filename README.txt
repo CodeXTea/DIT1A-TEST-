@@ -1,23 +1,20 @@
-DIT STUDY [TEST] - source package
+DIT STUDY [TEST] — SOURCE PACKAGE
 
-Files:
-- index.html : application shell
-- app.js     : Firebase Auth, username login, content CRUD, private file upload/download, bookmarks, admin announcement publishing
-- style.css  : current cyber UI stylesheet
+Files included:
+- index.html
+- app.js
+- style.css
 
-IMPORTANT IMPLEMENTATION AUDIT
-This package contains the latest three source files available in the project library. The JavaScript passes `node --check` and the Worker request code uses valid template literals.
+Change in this package:
+- Admin role is now determined by the signed-in user's Firestore document at admins/{uid}.
+- The username "Anzz" alone no longer grants Admin access.
 
-It is NOT yet the fully completed specification from the 10 answers. The available source does not currently implement:
-- Like interactions (answer 7 = B)
-- Admin editing/deleting existing announcements (additional requirement 11)
-- The previously discussed profile photo/avatar upload and display (the current openProfile() is still text-only)
-- Full selected upload types (the current attachment input only accepts images and PDF, not Word/PowerPoint)
+Before testing:
+1. Keep these three files together in the same website folder/repository.
+2. Replace the existing index.html, app.js and style.css with these versions.
+3. Confirm the intended Admin account has a document in Firestore collection "admins" whose document ID is that account's Firebase Auth UID.
+4. Do not delete or rename that Admin document.
+5. Sign in and test both the Admin account and a normal student account.
 
-Do not deploy this package as the final completed build until those items are implemented and Firestore Rules are updated/tested for the added data collections. Existing Firebase and Cloudflare Worker settings are not included; no secrets are bundled.
-
-Deployment:
-1. Extract the ZIP.
-2. Keep index.html, app.js and style.css in the same folder.
-3. Upload/commit all three files to the GitHub Pages repository root.
-4. Keep the existing Firebase project and Cloudflare Worker configuration.
+No Firestore Security Rules changes are included in this ZIP.
+The package retains the existing project features and current Firebase/Cloudflare configuration.
