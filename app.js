@@ -6,7 +6,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
-  getDocs, query, where, orderBy, serverTimestamp, onSnapshot, writeBatch
+  getDocs, query, where, orderBy, serverTimestamp, onSnapshot, writeBatch, runTransaction
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -83,7 +83,7 @@ let prefs = JSON.parse(localStorage.getItem("ditStudyPrefs") || '{"theme":"dark"
 
 const tr = {
   en: {
-    dashboard:"Dashboard", homework:"Homework", notes:"Notes", resources:"Resources",
+    dashboard:"Dashboard", homework:"Homework", notes:"Notes", resources:"Resources", leaderboard:"Leaderboard", directory:"Student Directory", activity:"Activity Feed",
     welcome:"Welcome to DIT STUDENT HUB", welcomeText:"Your learning space is ready. Choose where you want to start.",
     quick:"Quick access", emptyTitle:"Nothing here yet", emptyText:"This space is empty. New content will appear here when it is shared.",
     search:"Search title or subject...", newest:"Newest first", oldest:"Oldest first", az:"A–Z",
@@ -93,7 +93,7 @@ const tr = {
     public:"Shared with all students", login:"Login", register:"Register"
   },
   bm: {
-    dashboard:"Dashboard", homework:"Kerja Rumah", notes:"Nota", resources:"Sumber",
+    dashboard:"Dashboard", homework:"Kerja Rumah", notes:"Nota", resources:"Sumber", leaderboard:"Kedudukan Pelajar", directory:"Direktori Pelajar",
     welcome:"Selamat datang ke DIT STUDENT HUB", welcomeText:"Ruang pembelajaran anda sudah sedia. Pilih bahagian untuk bermula.",
     quick:"Akses pantas", emptyTitle:"Belum ada kandungan", emptyText:"Ruang ini masih kosong. Kandungan akan muncul apabila dikongsi.",
     search:"Cari tajuk atau subjek...", newest:"Terbaharu", oldest:"Terlama", az:"A–Z",
@@ -221,19 +221,30 @@ $("#forgotBtn").onclick = () => toast("Username-based accounts use internal emai
 
 async function loadProfile(user) {
   const userSnap = await getDoc(doc(db, "users", user.uid));
+  let data;
   if (userSnap.exists()) {
-    const data = userSnap.data();
-    const username = data.username || data.displayName || "Student";
-    const adminSnap = await getDoc(doc(db, "admins", user.uid));
-    return { uid: user.uid, username, displayName: data.displayName || username, role: adminSnap.exists() ? "admin" : "student" };
+    data = userSnap.data();
+  } else {
+    const username = user.email?.split("@")[0] || "student";
+    data = { displayName: username, username, createdAt: null };
+    await setDoc(doc(db, "users", user.uid), {
+      displayName: username, username, createdAt: serverTimestamp()
+    });
   }
-  const authUser = user.email?.split("@")[0] || "student";
-  const username = authUser;
-  await setDoc(doc(db, "users", user.uid), {
-    displayName: username, username, createdAt: serverTimestamp()
-  });
-  const adminSnap = await getDoc(doc(db, "admins", user.uid));
-  return { uid: user.uid, username, displayName: username, role: adminSnap.exists() ? "admin" : "student" };
+  const username = data.username || data.displayName || "Student";
+  const [adminSnap, publicSnap] = await Promise.all([
+    getDoc(doc(db, "admins", user.uid)),
+    getDoc(doc(db, "publicProfiles", user.uid))
+  ]);
+  const publicData = publicSnap.exists() ? publicSnap.data() : {};
+  return {
+    uid: user.uid, username, displayName: data.displayName || username,
+    role: adminSnap.exists() ? "admin" : "student",
+    isBlocked: data.isBlocked === true,
+    blockReason: data.blockReason || "",
+    createdAt: data.createdAt || null,
+    photoFileId: publicData.photoFileId || ""
+  };
 }
 
 function updateNotificationBadge() {
@@ -314,10 +325,16 @@ onAuthStateChanged(auth, async user => {
   }
   try {
     current = await loadProfile(user);
+    if (current.isBlocked && current.role !== "admin") {
+      toast("This account is currently suspended. Contact the administrator.");
+      await signOut(auth);
+      return;
+    }
     subscribeNotifications(user.uid);
     $("#authView").classList.add("hidden");
     $("#appView").classList.remove("hidden");
     $("#avatarBtn").textContent = (current.displayName || current.username)[0].toUpperCase();
+    $("#avatarBtn").title = current.displayName;
     $("#adminAction").classList.toggle("hidden", current.role !== "admin");
     render();
   } catch (error) {
@@ -360,7 +377,10 @@ function render() {
   $("#topTitle").textContent = t(page);
   if (page === "dashboard") renderDashboard();
 else if (["homework", "notes", "resources"].includes(page)) renderItems();
-else renderDashboard();
+  else if (page === "leaderboard") renderLeaderboard();
+  else if (page === "directory") renderStudentDirectory();
+  else if (page === "activity") renderActivityFeed();
+  else renderDashboard();
 }
 
 function renderDashboard() {
@@ -389,6 +409,161 @@ function updateClock() {
   if (el) el.textContent = new Intl.DateTimeFormat("en-MY", {
     timeZone:"Asia/Kuala_Lumpur", dateStyle:"full", timeStyle:"medium", hour12:true
   }).format(new Date());
+}
+
+async function renderLeaderboard() {
+  const host = $("#pageContent");
+  host.innerHTML = `<div class="empty"><strong>Loading leaderboard...</strong>Calculating Likes received.</div>`;
+  try {
+    const totals = new Map();
+    const names = new Map();
+    const types = ["homework", "notes", "resources"];
+    // Count real Like documents on public content; no client-editable score field is trusted.
+    for (const type of types) {
+      const snap = await getDocs(collection(db, type));
+      const content = snap.docs.filter(d => {
+        const data = d.data();
+        return data.visibility === "public" && typeof data.ownerUid === "string" && data.ownerUid;
+      });
+      const counts = await Promise.all(content.map(async d => {
+        const likes = await getDocs(collection(db, type, d.id, "likes"));
+        return { uid: d.data().ownerUid, name: d.data().owner || "Student", count: likes.size };
+      }));
+      counts.forEach(({uid, name, count}) => {
+        totals.set(uid, (totals.get(uid) || 0) + count);
+        if (!names.has(uid) && name) names.set(uid, name);
+      });
+    }
+
+    const ids = [...totals.keys()];
+    const profiles = await Promise.all(ids.map(uid => getDoc(doc(db, "publicProfiles", uid))));
+    let rows = ids.map((uid, i) => {
+      const profile = profiles[i].exists() ? profiles[i].data() : {};
+      return {
+        uid,
+        name: profile.displayName || profile.username || names.get(uid) || "Student",
+        score: totals.get(uid) || 0
+      };
+    }).sort((a,b) => b.score - a.score || a.name.localeCompare(b.name));
+
+    const ranked = rows.map((row, i) => ({...row, rank:i + 1}));
+    const top = ranked.slice(0, 50);
+    const mine = ranked.find(row => row.uid === current.uid);
+    if (mine && !top.some(row => row.uid === current.uid)) top.push(mine);
+
+    host.innerHTML = `
+      <div class="section-head"><div><h1>${t("leaderboard")}</h1><p class="muted">Ranking berdasarkan jumlah Like diterima pada Homework, Notes dan Resources.</p></div></div>
+      <div class="leaderboard-card">
+        <div class="leaderboard-head"><span>KEDUDUKAN</span><span>PELAJAR</span><span>LIKES</span></div>
+        ${top.length ? top.map(row => `
+          <div class="leaderboard-row ${row.uid === current.uid ? "is-me" : ""}">
+            <div class="leader-rank">${row.rank <= 3 ? ["🥇","🥈","🥉"][row.rank - 1] : `#${row.rank}`}</div>
+            <div class="leader-person"><span class="leader-avatar">${safe((row.name || "S").charAt(0).toUpperCase())}</span><span>${safe(row.name)}${row.uid === current.uid ? ` <small>(You)</small>` : ""}</span></div>
+            <strong class="leader-score">♥ ${row.score}</strong>
+          </div>`).join("") : `<div class="empty"><strong>Belum ada markah</strong>Like yang diterima akan dipaparkan di sini.</div>`}
+      </div>
+      <p class="tiny muted" style="margin-top:12px">Markah dikira daripada Like unik yang masih aktif. Like sendiri tidak dikira sebagai kandungan tambahan.</p>`;
+  } catch (error) {
+    console.error("Leaderboard failed:", error);
+    host.innerHTML = `<div class="empty"><strong>Unable to load leaderboard</strong>${safe(error.message || "Please check Firestore Rules.")}</div>`;
+  }
+}
+
+async function renderStudentDirectory() {
+  const host = $("#pageContent");
+  host.innerHTML = `<div class="empty"><strong>Loading student directory...</strong>Please wait.</div>`;
+  try {
+    // Only public profile documents are queried; private user records are never listed here.
+    const snap = await getDocs(collection(db, "publicProfiles"));
+    const students = snap.docs.map(d => ({ uid:d.id, ...d.data() }))
+      .filter(p => p.uid && (p.displayName || p.username))
+      .sort((a,b) => String(a.displayName || a.username).localeCompare(String(b.displayName || b.username)));
+
+    host.innerHTML = `
+      <div class="section-head"><div><h1>${t("directory")}</h1><p class="muted">${prefs.lang === "bm" ? "Cari dan lihat profil awam rakan pelajar." : "Search and view classmates’ public profiles."}</p></div></div>
+      <div class="toolbar directory-toolbar"><input id="studentSearch" type="search" placeholder="${prefs.lang === "bm" ? "Cari nama atau username..." : "Search name or username..."}" aria-label="Cari pelajar"></div>
+      <div id="studentGrid" class="student-grid"></div>`;
+
+    const grid = $("#studentGrid");
+    const draw = () => {
+      const q = $("#studentSearch").value.trim().toLocaleLowerCase();
+      const filtered = students.filter(p => `${p.displayName || ""} ${p.username || ""}`.toLocaleLowerCase().includes(q));
+      grid.innerHTML = filtered.length ? filtered.map(p => {
+        const name = p.displayName || p.username || "Student";
+        const initial = safe(name.trim().charAt(0).toUpperCase() || "S");
+        return `<button type="button" class="student-card" data-student-uid="${safe(p.uid)}">
+          <span class="student-avatar">${initial}</span>
+          <span class="student-card-info"><b>${safe(name)}</b><small>@${safe(p.username || "student")}</small></span>
+          <span class="student-card-arrow">›</span>
+        </button>`;
+      }).join("") : `<div class="empty"><strong>${prefs.lang === "bm" ? "Tiada pelajar ditemui" : "No students found"}</strong>${prefs.lang === "bm" ? "Cuba nama atau username yang lain." : "Try another name or username."}</div>`;
+      grid.querySelectorAll("[data-student-uid]").forEach(button => {
+        button.onclick = () => openStudentPublicProfile(button.dataset.studentUid, students);
+      });
+    };
+    $("#studentSearch").addEventListener("input", draw);
+    draw();
+  } catch (error) {
+    console.error("Student directory failed:", error);
+    host.innerHTML = `<div class="empty"><strong>${prefs.lang === "bm" ? "Direktori tidak dapat dimuatkan" : "Unable to load directory"}</strong>${safe(error.message || "Check Firestore Rules for publicProfiles.")}</div>`;
+  }
+}
+
+function openStudentPublicProfile(uid, students) {
+  const profile = students.find(p => p.uid === uid);
+  if (!profile) return;
+  const name = profile.displayName || profile.username || "Student";
+  const initial = safe(name.trim().charAt(0).toUpperCase() || "S");
+  showModal("Student Profile", `
+    <div class="profile-hero">
+      <div class="profile-avatar-large">${initial}</div>
+      <div><h3>${safe(name)}</h3><p class="muted">${uid === current.uid ? "Your public profile" : "DIT STUDY student"}</p></div>
+    </div>
+    <div class="public-profile-details">
+      <div><small>DISPLAY NAME</small><b>${safe(name)}</b></div>
+      <div><small>USERNAME</small><b>@${safe(profile.username || "student")}</b></div>
+    </div>
+    ${uid === current.uid ? `<button class="primary full" id="editOwnProfile">Edit My Profile</button>` : ""}
+  `);
+  if (uid === current.uid) $("#editOwnProfile").onclick = openProfile;
+}
+
+async function renderActivityFeed() {
+  const host = $("#pageContent");
+  const bm = prefs.lang === "bm";
+  host.innerHTML = `<div class="empty"><strong>${bm ? "Memuatkan aktiviti..." : "Loading activity..."}</strong>${bm ? "Sila tunggu." : "Please wait."}</div>`;
+  try {
+    const types = ["homework", "notes", "resources"];
+    const [profileSnap, ...contentSnaps] = await Promise.all([
+      getDocs(collection(db, "publicProfiles")),
+      ...types.map(type => getDocs(collection(db, type)))
+    ]);
+    const profiles = new Map(profileSnap.docs.map(d => [d.id, d.data()]));
+    let activities = [];
+    contentSnaps.forEach((snap, index) => snap.forEach(d => {
+      const item = d.data();
+      if (item.visibility === "private") return;
+      const uid = item.ownerUid || item.owner || "";
+      const profile = profiles.get(uid) || {};
+      const createdAtMs = item.createdAt?.toMillis?.()
+        || (item.createdAt instanceof Date ? item.createdAt.getTime() : 0)
+        || Number(item.createdMs || 0);
+      activities.push({ id:d.id, type:types[index], uid, title:item.title || (bm ? "Tanpa tajuk" : "Untitled"), description:item.description || "", courseCode:item.courseCode || "", name:profile.displayName || profile.username || item.ownerName || (bm ? "Pelajar" : "Student"), username:profile.username || "", time:createdAtMs });
+    }));
+    activities.sort((a,b) => b.time-a.time);
+    activities = activities.slice(0,60);
+    host.innerHTML = `<div class="section-head"><div><h1>${bm ? "Aktiviti Terkini" : "Activity Feed"}</h1><p class="muted">${bm ? "Perkongsian terbaru daripada komuniti DIT STUDY." : "Recent public contributions from the DIT STUDY community."}</p></div></div><div class="activity-feed" id="activityFeed"></div>`;
+    const feed = $("#activityFeed");
+    feed.innerHTML = activities.length ? activities.map(a => {
+      const icon = a.type === "homework" ? "▤" : a.type === "notes" ? "▧" : "↗";
+      const date = a.time ? new Intl.DateTimeFormat(bm ? "ms-MY" : "en-MY", { dateStyle:"medium", timeStyle:"short" }).format(new Date(a.time)) : (bm ? "Tarikh tidak tersedia" : "Date unavailable");
+      return `<article class="activity-card"><div class="activity-icon">${icon}</div><div class="activity-main"><div class="activity-meta"><b>${safe(a.name)}</b><span>${bm ? "berkongsi" : "shared"} ${safe(a.type)}</span></div><h3>${safe(a.title)}</h3>${a.courseCode ? `<small>${safe(a.courseCode)}</small>` : ""}<p>${safe(a.description).slice(0,180)}</p><div class="activity-date">${safe(date)}</div></div><button class="secondary activity-open" data-activity-type="${a.type}">${bm ? "Lihat" : "View"} →</button></article>`;
+    }).join("") : `<div class="empty"><strong>${bm ? "Belum ada aktiviti" : "No activity yet"}</strong>${bm ? "Perkongsian awam akan dipaparkan di sini." : "Public contributions will appear here."}</div>`;
+    feed.querySelectorAll("[data-activity-type]").forEach(btn => btn.onclick = () => go(btn.dataset.activityType));
+  } catch (error) {
+    console.error("Activity feed failed:", error);
+    host.innerHTML = `<div class="empty"><strong>${bm ? "Aktiviti tidak dapat dimuatkan" : "Unable to load activity"}</strong>${safe(error.message || "Check Firestore Rules.")}</div>`;
+  }
 }
 
 async function fetchItems(type) {
@@ -480,17 +655,23 @@ async function toggleLike(itemId) {
   const item = currentItems.find(x => x.id === itemId);
   if (!item || !current) return;
   const likeRef = doc(db, page, itemId, "likes", current.uid);
+  const button = [...$$("[data-like]")].find(el => el.dataset.like === itemId);
   try {
-    const existing = await getDoc(likeRef);
-    if (existing.exists()) {
-      await deleteDoc(likeRef);
-    } else {
-      await setDoc(likeRef, { userId: current.uid, createdAt: serverTimestamp() });
-    }
+    if (button) button.disabled = true;
+    // A transaction prevents rapid repeated taps from creating inconsistent Like state.
+    await runTransaction(db, async transaction => {
+      const existing = await transaction.get(likeRef);
+      if (existing.exists()) {
+        transaction.delete(likeRef);
+      } else {
+        transaction.set(likeRef, { userId: current.uid, createdAt: serverTimestamp() });
+      }
+    });
     await renderItems();
   } catch (error) {
     console.error("Like update failed:", error);
     toast(error.message || "Unable to update Like.");
+    if (button) button.disabled = false;
   }
 }
 
@@ -573,9 +754,10 @@ function openItemEditor(id = null) {
     }
   };
 }
-function viewItem(id) {
+async function viewItem(id) {
   const item = currentItems.find(x => x.id === id);
   if (!item) return;
+  const type = page;
   const attachment = item.fileId
     ? `<p><button class="secondary" id="downloadModalAttachment" type="button">${safe(item.fileName || "Download attachment")}</button></p>`
     : item.fileUrl && /^https?:\/\//i.test(item.fileUrl)
@@ -584,16 +766,12 @@ function viewItem(id) {
   showModal(item.title, `<p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><p>${safe(item.description || "No description.")}</p>${attachment}`);
   const downloadButton = $("#downloadModalAttachment");
   if (downloadButton) downloadButton.onclick = async () => {
-    try {
-      downloadButton.disabled = true;
-      await downloadPrivateFile(item.fileId, item.fileName);
-    } catch (error) {
-      toast(error.message || "Unable to download attachment.");
-    } finally {
-      downloadButton.disabled = false;
-    }
+    try { downloadButton.disabled = true; await downloadPrivateFile(item.fileId, item.fileName); }
+    catch (error) { toast(error.message || "Unable to download attachment."); }
+    finally { downloadButton.disabled = false; }
   };
 }
+
 function confirmDeleteDialog() {
   return new Promise(resolve => {
     const finish = value => {
@@ -652,7 +830,71 @@ async function openAnnouncements() {
 }
 
 function openProfile() {
-  showModal(t("profile"), `<h3>${safe(current.username)}</h3><p>Account type: <b>${current.role === "admin" ? "Administrator" : "Student"}</b></p><p>Your account is connected to Firebase Authentication.</p>`);
+  const initial = safe((current.displayName || current.username || "S").trim().charAt(0).toUpperCase());
+  showModal(t("profile"), `
+    <div class="profile-hero">
+      <div class="profile-avatar-large">${initial}</div>
+      <div><h3>${safe(current.displayName || current.username)}</h3><p class="muted">${current.role === "admin" ? "Administrator" : "Student"}</p></div>
+    </div>
+    <form id="displayNameForm">
+      <label for="profileDisplayName">Display Name</label>
+      <input class="field" id="profileDisplayName" name="displayName" minlength="2" maxlength="30" value="${safe(current.displayName || current.username)}" required autocomplete="nickname">
+      <p class="tiny muted">2–30 characters. Letters, numbers and spaces only. Your Display Name must be unique. Your username cannot be changed.</p>
+      <label>Username</label>
+      <input class="field" value="${safe(current.username)}" readonly>
+      <button class="primary full" type="submit">Save Profile</button>
+    </form>
+    <div class="profile-photo-note"><b>Profile photo</b><p class="tiny muted">Photo upload, crop and zoom will be enabled after the secure shared-image endpoint is added to the Worker. Your current default avatar remains active.</p></div>
+  `);
+  $("#displayNameForm").onsubmit = saveDisplayName;
+}
+
+async function saveDisplayName(event) {
+  event.preventDefault();
+  const input = $("#profileDisplayName");
+  const displayName = input.value.trim().replace(/\s+/g, " ");
+  if (displayName.length < 2 || displayName.length > 30 || !/^[A-Za-z0-9 ]+$/.test(displayName)) {
+    return toast("Display Name must be 2–30 characters using letters, numbers and spaces only.");
+  }
+  if (displayName === current.displayName) return toast("No changes to save.");
+
+  const saveButton = $("#displayNameForm button[type=submit]");
+  saveButton.disabled = true;
+  try {
+    await runTransaction(db, async transaction => {
+      const newNameRef = doc(db, "displayNames", displayName);
+      const oldNameRef = doc(db, "displayNames", current.displayName);
+      const newNameSnap = await transaction.get(newNameRef);
+      if (newNameSnap.exists() && newNameSnap.data().uid !== current.uid) {
+        throw new Error("This Display Name is already in use. Please choose another one.");
+      }
+      const oldNameSnap = current.displayName ? await transaction.get(oldNameRef) : null;
+      if (!newNameSnap.exists()) {
+        transaction.set(newNameRef, { uid: current.uid, displayName, createdAt: serverTimestamp() });
+      }
+      if (oldNameSnap?.exists() && oldNameSnap.data().uid === current.uid && oldNameRef.path !== newNameRef.path) {
+        transaction.delete(oldNameRef);
+      }
+      transaction.update(doc(db, "users", current.uid), { displayName });
+      transaction.set(doc(db, "publicProfiles", current.uid), {
+        uid: current.uid,
+        username: current.username,
+        displayName,
+        photoFileId: current.photoFileId || "",
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+    });
+    current.displayName = displayName;
+    $("#avatarBtn").textContent = displayName.charAt(0).toUpperCase();
+    $("#avatarBtn").title = displayName;
+    closeModal();
+    toast("Profile updated!");
+  } catch (error) {
+    console.error("Profile update failed:", error);
+    toast(error.message || "Unable to update profile.");
+  } finally {
+    saveButton.disabled = false;
+  }
 }
 function openSettings() {
   showModal(t("settings"), `<form id="passwordForm">
@@ -672,57 +914,138 @@ function openSettings() {
   };
 }
 async function openAdmin() {
-  if (current.role !== "admin") return toast("Admin access only.");
-  let counts = {};
-  for (const type of ["homework", "notes", "resources"]) {
-    const snap = await getDocs(collection(db, type));
-    counts[type] = snap.size;
-  }
-  showModal(t("admin"), `
-    <p>Admin controls are protected by Firestore Security Rules.</p>
-    <div class="profile-stats">
-      <div class="stat"><b>${counts.homework}</b>Homework</div>
-      <div class="stat"><b>${counts.notes}</b>Notes</div>
-      <div class="stat"><b>${counts.resources}</b>Resources</div>
-    </div>
-    <h3>Publish announcement</h3>
-    <form id="announcementForm">
-      <label>Title</label><input class="field" name="title" required maxlength="100">
-      <label>Message</label><textarea class="field" name="body" required></textarea>
-      <button class="primary full">Publish announcement</button>
-    </form>
-    <p class="tiny muted">To add homework, notes or resources, open the relevant section and choose Create new.</p>`);
-  $("#announcementForm").onsubmit = async e => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    try {
-      const title = f.get("title").trim();
-      const body = f.get("body").trim();
-      const createdMs = Date.now();
-      const announcementRef = doc(collection(db, "announcements"));
-      await setDoc(announcementRef, {
-        title, body, createdMs, createdAt: serverTimestamp(), ownerUid: current.uid
+  if (current?.role !== "admin") return toast("Admin access only.");
+  try {
+    const [usersSnap, homeworkSnap, notesSnap, resourcesSnap] = await Promise.all([
+      getDocs(collection(db, "users")),
+      getDocs(collection(db, "homework")),
+      getDocs(collection(db, "notes")),
+      getDocs(collection(db, "resources"))
+    ]);
+    const accounts = usersSnap.docs.map(d => ({ uid: d.id, ...d.data() }))
+      .sort((a, b) => String(a.displayName || a.username || "").localeCompare(String(b.displayName || b.username || "")));
+    const blockedCount = accounts.filter(a => a.isBlocked === true).length;
+    const counts = { homework: homeworkSnap.size, notes: notesSnap.size, resources: resourcesSnap.size };
+    const accountRows = list => list.length ? list.map(a => `
+      <div class="admin-account-row">
+        <div class="admin-account-info">
+          <b>${safe(a.displayName || a.username || "Student")}</b>
+          <span>@${safe(a.username || "unknown")} · ${a.isBlocked === true ? '<i class="admin-status blocked">Suspended</i>' : '<i class="admin-status active">Active</i>'}</span>
+          <small>${safe(a.uid.slice(0, 12))}…</small>
+        </div>
+        ${a.uid === current.uid ? '<span class="tiny muted">You</span>' : a.isBlocked === true
+          ? `<button class="small-btn" data-account-action="unblock" data-uid="${safe(a.uid)}">Unblock</button>`
+          : `<button class="small-btn admin-block-btn" data-account-action="block" data-uid="${safe(a.uid)}">Suspend</button>`}
+      </div>`).join("") : '<div class="empty"><strong>No student accounts yet</strong>Registered accounts will appear here.</div>';
+
+    showModal(t("admin"), `
+      <div class="admin-overview-grid">
+        <div class="stat"><b>${accounts.length}</b><span>Student accounts</span></div>
+        <div class="stat"><b>${accounts.length - blockedCount}</b><span>Active</span></div>
+        <div class="stat"><b>${blockedCount}</b><span>Suspended</span></div>
+      </div>
+      <h3 class="admin-section-title">Content overview</h3>
+      <div class="profile-stats">
+        <div class="stat"><b>${counts.homework}</b>Homework</div>
+        <div class="stat"><b>${counts.notes}</b>Notes</div>
+        <div class="stat"><b>${counts.resources}</b>Resources</div>
+      </div>
+      <p class="tiny muted">Admins can manage all shared content from its section. Student content ownership and access are enforced by Firestore Rules.</p>
+      <h3 class="admin-section-title">Manage student accounts</h3>
+      <input class="field" id="adminAccountSearch" placeholder="Search name or username..." autocomplete="off">
+      <div id="adminAccountList" class="admin-account-list">${accountRows(accounts)}</div>
+      <h3 class="admin-section-title">Publish announcement</h3>
+      <form id="announcementForm">
+        <label>Title</label><input class="field" name="title" required maxlength="100">
+        <label>Message</label><textarea class="field" name="body" required maxlength="2000"></textarea>
+        <button class="primary full" type="submit">Publish announcement</button>
+      </form>
+      <p class="tiny muted">Suspending an account blocks access to protected Firestore content. It does not delete the account or its files.</p>`);
+
+    const searchBox = $("#adminAccountSearch");
+    const listBox = $("#adminAccountList");
+    const drawAccounts = () => {
+      const term = searchBox.value.trim().toLowerCase();
+      const filtered = accounts.filter(a => `${a.displayName || ""} ${a.username || ""}`.toLowerCase().includes(term));
+      listBox.innerHTML = accountRows(filtered);
+      listBox.querySelectorAll("[data-account-action]").forEach(button => {
+        button.onclick = async () => {
+          const uid = button.dataset.uid;
+          const action = button.dataset.accountAction;
+          const target = accounts.find(a => a.uid === uid);
+          if (!target || uid === current.uid) return;
+          if (action === "block") {
+            const reason = window.prompt(`Optional reason for suspending @${target.username || "student"}:`, "");
+            if (reason === null) return;
+            try {
+              await updateDoc(doc(db, "users", uid), {
+                isBlocked: true,
+                blockReason: reason.trim().slice(0, 240),
+                statusUpdatedAt: serverTimestamp()
+              });
+              target.isBlocked = true;
+              target.blockReason = reason.trim().slice(0, 240);
+              toast("Account suspended.");
+              drawAccounts();
+            } catch (error) { toast(error.message || "Unable to suspend account."); }
+          } else {
+            try {
+              await updateDoc(doc(db, "users", uid), {
+                isBlocked: false,
+                blockReason: "",
+                statusUpdatedAt: serverTimestamp()
+              });
+              target.isBlocked = false;
+              target.blockReason = "";
+              toast("Account reactivated.");
+              drawAccounts();
+            } catch (error) { toast(error.message || "Unable to reactivate account."); }
+          }
+        };
       });
-      // Fan out one private notification per account. Admin-only create rules
-      // protect this operation; students can query only their own userId.
-      const usersSnap = await getDocs(collection(db, "users"));
-      const recipients = usersSnap.docs.map(d => d.id);
-      for (let i = 0; i < recipients.length; i += 450) {
-        const batch = writeBatch(db);
-        recipients.slice(i, i + 450).forEach(uid => {
-          const notificationRef = doc(collection(db, "notifications"));
-          batch.set(notificationRef, {
-            userId: uid, title, body, type: "announcement",
-            announcementId: announcementRef.id, read: false,
-            createdMs, createdAt: serverTimestamp(), senderUid: current.uid
-          });
+    };
+    searchBox.addEventListener("input", drawAccounts);
+    drawAccounts();
+
+    $("#announcementForm").onsubmit = async e => {
+      e.preventDefault();
+      const submit = e.submitter;
+      if (submit) submit.disabled = true;
+      const f = new FormData(e.target);
+      try {
+        const title = String(f.get("title") || "").trim();
+        const body = String(f.get("body") || "").trim();
+        if (!title || !body) throw new Error("Please enter both a title and message.");
+        const createdMs = Date.now();
+        const announcementRef = doc(collection(db, "announcements"));
+        await setDoc(announcementRef, {
+          title, body, createdMs, createdAt: serverTimestamp(), ownerUid: current.uid
         });
-        await batch.commit();
+        // Private notifications are created only for registered users by the admin.
+        for (let i = 0; i < accounts.length; i += 450) {
+          const batch = writeBatch(db);
+          accounts.slice(i, i + 450).forEach(account => {
+            const notificationRef = doc(collection(db, "notifications"));
+            batch.set(notificationRef, {
+              userId: account.uid, title, body, type: "announcement",
+              announcementId: announcementRef.id, read: false,
+              createdMs, createdAt: serverTimestamp(), senderUid: current.uid
+            });
+          });
+          if (accounts.length) await batch.commit();
+        }
+        toast(`Announcement sent to ${accounts.length} account(s).`);
+        closeModal();
+      } catch (error) {
+        console.error("Announcement publish failed:", error);
+        toast(error.message || "Unable to publish announcement.");
+        if (submit) submit.disabled = false;
       }
-      toast(`Announcement sent to ${recipients.length} account(s).`);
-      closeModal();
-    } catch (error) { explainAuthError(error); }
-  };
+    };
+  } catch (error) {
+    console.error("Admin dashboard failed:", error);
+    toast(error.message || "Unable to load Admin Dashboard. Check Firestore Rules.");
+  }
 }
 
 applyTheme();
