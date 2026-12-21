@@ -8,3 +8,6 @@
 .confirm-dialog{text-align:center;padding:8px 4px 2px}.confirm-icon{display:grid;place-items:center;width:52px;height:52px;margin:0 auto 14px;border-radius:16px;background:#ff6b881c;border:1px solid #ff6b8855;color:#ff8299;font-size:27px;font-weight:800}.confirm-dialog h3{margin:0 0 8px;font-size:20px}.confirm-dialog p{max-width:390px;margin:0 auto;color:var(--muted);font-size:13px;line-height:1.6}.confirm-actions{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:24px}.confirm-actions button{min-width:145px;padding:11px 15px;border-radius:10px;font-weight:700}.confirm-danger{border:1px solid #ff6b8870;background:linear-gradient(110deg,#d83d63,#a92f59);color:#fff;box-shadow:0 7px 20px #d83d6330}.confirm-danger:hover{filter:brightness(1.12)}
 
 .like-btn[aria-pressed="true"]{border-color:#e45c91;color:#ff8ab2;background:#5b24401c}.like-btn{min-width:88px}
+
+/* Notifications */
+.notification-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.notification-foot{display:flex;align-items:center;justify-content:space-between;gap:10px}.notice p{white-space:pre-wrap;margin:8px 0}.notice small{color:var(--muted)}
