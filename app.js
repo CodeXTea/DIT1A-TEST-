@@ -6,7 +6,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
-  getDocs, query, where, orderBy, serverTimestamp
+  getDocs, query, where, orderBy, serverTimestamp, onSnapshot, writeBatch
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -76,6 +76,8 @@ let page = "dashboard";
 let contentFilter = { q: "", sort: "newest" };
 let currentItems = [];
 let currentAnnouncements = [];
+let currentNotifications = [];
+let stopNotificationsListener = null;
 let clockTimer = null;
 let prefs = JSON.parse(localStorage.getItem("ditStudyPrefs") || '{"theme":"dark","lang":"en"}');
 
@@ -234,11 +236,77 @@ async function loadProfile(user) {
   return { uid: user.uid, username, displayName: username, role: adminSnap.exists() ? "admin" : "student" };
 }
 
+function updateNotificationBadge() {
+  const dot = $("#notifDot");
+  if (!dot) return;
+  const unread = currentNotifications.filter(n => n.read !== true).length;
+  dot.classList.toggle("hidden", unread === 0);
+  dot.title = unread ? `${unread} unread notification(s)` : "No unread notifications";
+}
+
+function subscribeNotifications(uid) {
+  if (stopNotificationsListener) stopNotificationsListener();
+  const ownQuery = query(collection(db, "notifications"), where("userId", "==", uid));
+  stopNotificationsListener = onSnapshot(ownQuery, snapshot => {
+    currentNotifications = snapshot.docs.map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (b.createdMs || 0) - (a.createdMs || 0));
+    updateNotificationBadge();
+    if (!$("#modalBackdrop").classList.contains("hidden") && $("#modalTitle").textContent === t("announcements")) {
+      renderNotificationsModal();
+    }
+  }, error => {
+    console.error("Notification listener failed:", error);
+    toast("Unable to load notifications. Check Firestore Rules.");
+  });
+}
+
+async function markNotificationRead(id) {
+  try {
+    await updateDoc(doc(db, "notifications", id), { read: true, readAt: serverTimestamp() });
+  } catch (error) { explainAuthError(error); }
+}
+
+async function markAllNotificationsRead() {
+  const unread = currentNotifications.filter(n => n.read !== true);
+  if (!unread.length) return;
+  try {
+    for (let i = 0; i < unread.length; i += 450) {
+      const batch = writeBatch(db);
+      unread.slice(i, i + 450).forEach(n => batch.update(doc(db, "notifications", n.id), {
+        read: true, readAt: serverTimestamp()
+      }));
+      await batch.commit();
+    }
+    toast("All notifications marked as read.");
+  } catch (error) { explainAuthError(error); }
+}
+
+function renderNotificationsModal() {
+  const unread = currentNotifications.filter(n => n.read !== true).length;
+  const body = currentNotifications.length
+    ? currentNotifications.map(n => `<div class="notice ${n.read === true ? "" : "unread"}">
+        <b>${safe(n.title || "Notification")}</b><p>${safe(n.body || "")}</p>
+        <div class="notification-foot"><small>${n.createdMs ? new Date(n.createdMs).toLocaleString() : ""}</small>
+        ${n.read === true ? `<span class="tiny muted">Read</span>` : `<button class="small-btn" data-read-notification="${safe(n.id)}">Mark as read</button>`}</div>
+      </div>`).join("")
+    : `<div class="empty"><strong>No notifications yet</strong>New updates from your learning hub will appear here.</div>`;
+  showModal(t("announcements"), `<div class="notification-head"><span class="tiny muted">${unread} unread</span>
+    ${unread ? `<button class="small-btn" id="markAllNotifications">Mark all as read</button>` : ""}</div>${body}`);
+  $$('[data-read-notification]').forEach(button => {
+    button.onclick = () => markNotificationRead(button.dataset.readNotification);
+  });
+  $("#markAllNotifications")?.addEventListener("click", markAllNotificationsRead);
+}
+
 onAuthStateChanged(auth, async user => {
   // Registration writes the Firestore profile and username mapping first;
   // do not route a newly-created account to Dashboard mid-registration.
   if (registrationInProgress) return;
   if (!user) {
+    if (stopNotificationsListener) stopNotificationsListener();
+    stopNotificationsListener = null;
+    currentNotifications = [];
+    updateNotificationBadge();
     current = null;
     $("#appView").classList.add("hidden");
     $("#authView").classList.remove("hidden");
@@ -246,6 +314,7 @@ onAuthStateChanged(auth, async user => {
   }
   try {
     current = await loadProfile(user);
+    subscribeNotifications(user.uid);
     $("#authView").classList.add("hidden");
     $("#appView").classList.remove("hidden");
     $("#avatarBtn").textContent = (current.displayName || current.username)[0].toUpperCase();
@@ -579,16 +648,9 @@ async function deleteItem(id) {
   }
 }
 async function openAnnouncements() {
-  try {
-    const snap = await getDocs(collection(db, "announcements"));
-    const rows = [];
-    snap.forEach(d => rows.push({ id:d.id, ...d.data() }));
-    rows.sort((a,b) => (b.createdMs || 0) - (a.createdMs || 0));
-    showModal(t("announcements"), rows.length
-      ? rows.map(a => `<div class="notice"><b>${safe(a.title)}</b><p>${safe(a.body || "")}</p><small>${a.createdMs ? new Date(a.createdMs).toLocaleString() : ""}</small></div>`).join("")
-      : `<div class="empty">${t("noAnnouncements")}</div>`);
-  } catch (error) { explainAuthError(error); }
+  renderNotificationsModal();
 }
+
 function openProfile() {
   showModal(t("profile"), `<h3>${safe(current.username)}</h3><p>Account type: <b>${current.role === "admin" ? "Administrator" : "Student"}</b></p><p>Your account is connected to Firebase Authentication.</p>`);
 }
@@ -634,11 +696,30 @@ async function openAdmin() {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await setDoc(doc(collection(db, "announcements")), {
-        title: f.get("title").trim(), body: f.get("body").trim(),
-        createdMs: Date.now(), createdAt: serverTimestamp(), ownerUid: current.uid
+      const title = f.get("title").trim();
+      const body = f.get("body").trim();
+      const createdMs = Date.now();
+      const announcementRef = doc(collection(db, "announcements"));
+      await setDoc(announcementRef, {
+        title, body, createdMs, createdAt: serverTimestamp(), ownerUid: current.uid
       });
-      toast("Announcement published.");
+      // Fan out one private notification per account. Admin-only create rules
+      // protect this operation; students can query only their own userId.
+      const usersSnap = await getDocs(collection(db, "users"));
+      const recipients = usersSnap.docs.map(d => d.id);
+      for (let i = 0; i < recipients.length; i += 450) {
+        const batch = writeBatch(db);
+        recipients.slice(i, i + 450).forEach(uid => {
+          const notificationRef = doc(collection(db, "notifications"));
+          batch.set(notificationRef, {
+            userId: uid, title, body, type: "announcement",
+            announcementId: announcementRef.id, read: false,
+            createdMs, createdAt: serverTimestamp(), senderUid: current.uid
+          });
+        });
+        await batch.commit();
+      }
+      toast(`Announcement sent to ${recipients.length} account(s).`);
       closeModal();
     } catch (error) { explainAuthError(error); }
   };
