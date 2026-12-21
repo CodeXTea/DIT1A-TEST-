@@ -74,7 +74,6 @@ let registrationInProgress = false;
 let authMode = "login";
 let page = "dashboard";
 let contentFilter = { q: "", sort: "newest" };
-let userBookmarks = new Set();
 let currentItems = [];
 let currentAnnouncements = [];
 let clockTimer = null;
@@ -220,30 +219,19 @@ $("#forgotBtn").onclick = () => toast("Username-based accounts use internal emai
 
 async function loadProfile(user) {
   const userSnap = await getDoc(doc(db, "users", user.uid));
-
-  let username;
-
   if (userSnap.exists()) {
     const data = userSnap.data();
-    username = data.username || data.displayName || "Student";
-  } else {
-    username = user.email?.split("@")[0] || "student";
-
-    await setDoc(doc(db, "users", user.uid), {
-      displayName: username,
-      username,
-      createdAt: serverTimestamp()
-    });
+    const username = data.username || data.displayName || "Student";
+    const adminSnap = await getDoc(doc(db, "admins", user.uid));
+    return { uid: user.uid, username, displayName: data.displayName || username, role: adminSnap.exists() ? "admin" : "student" };
   }
-
-  // Admin access is determined only by admins/{uid}, not by username.
+  const authUser = user.email?.split("@")[0] || "student";
+  const username = authUser;
+  await setDoc(doc(db, "users", user.uid), {
+    displayName: username, username, createdAt: serverTimestamp()
+  });
   const adminSnap = await getDoc(doc(db, "admins", user.uid));
-
-  return {
-    uid: user.uid,
-    username,
-    role: adminSnap.exists() ? "admin" : "student"
-  };
+  return { uid: user.uid, username, displayName: username, role: adminSnap.exists() ? "admin" : "student" };
 }
 
 onAuthStateChanged(auth, async user => {
@@ -260,9 +248,8 @@ onAuthStateChanged(auth, async user => {
     current = await loadProfile(user);
     $("#authView").classList.add("hidden");
     $("#appView").classList.remove("hidden");
-    $("#avatarBtn").textContent = current.username[0].toUpperCase();
+    $("#avatarBtn").textContent = (current.displayName || current.username)[0].toUpperCase();
     $("#adminAction").classList.toggle("hidden", current.role !== "admin");
-    await loadBookmarks();
     render();
   } catch (error) {
     console.error(error);
@@ -270,12 +257,6 @@ onAuthStateChanged(auth, async user => {
   }
 });
 
-async function loadBookmarks() {
-  userBookmarks.clear();
-  if (!current) return;
-  const snap = await getDocs(query(collection(db, "bookmarks"), where("userId", "==", current.uid)));
-  snap.forEach(d => userBookmarks.add(d.data().itemId));
-}
 async function logout() {
   await signOut(auth);
   $("#profileMenu").classList.add("hidden");
@@ -309,7 +290,6 @@ function render() {
   $$(".nav-item").forEach(button => button.classList.toggle("active", button.dataset.page === page));
   $("#topTitle").textContent = t(page);
   if (page === "dashboard") renderDashboard();
-else if (page === "bookmarks") renderBookmarks();
 else if (["homework", "notes", "resources"].includes(page)) renderItems();
 else renderDashboard();
 }
@@ -338,7 +318,7 @@ function renderDashboard() {
 function updateClock() {
   const el = $("#clock");
   if (el) el.textContent = new Intl.DateTimeFormat("en-MY", {
-    timeZone:"Asia/Kuala_Lumpur", dateStyle:"full", timeStyle:"medium"
+    timeZone:"Asia/Kuala_Lumpur", dateStyle:"full", timeStyle:"medium", hour12:true
   }).format(new Date());
 }
 
@@ -353,6 +333,16 @@ async function renderItems() {
   $("#pageContent").innerHTML = `<div class="empty"><strong>Loading...</strong>Please wait.</div>`;
   try {
     let items = await fetchItems(type);
+    // Like state is stored per user in a nested collection. A fixed document ID
+    // (the user's UID) prevents duplicate likes from the same account.
+    items = await Promise.all(items.map(async item => {
+      const likesRef = collection(db, type, item.id, "likes");
+      const [likesSnap, myLikeSnap] = await Promise.all([
+        getDocs(likesRef),
+        getDoc(doc(db, type, item.id, "likes", current.uid))
+      ]);
+      return { ...item, likeCount: likesSnap.size, likedByMe: myLikeSnap.exists() };
+    }));
     currentItems = items;
     const q = contentFilter.q.toLowerCase();
     items = items.filter(i => `${i.title || ""} ${i.category || ""} ${i.courseCode || ""} ${i.description || ""}`.toLowerCase().includes(q));
@@ -380,6 +370,7 @@ async function renderItems() {
     $("#sortSelect").onchange = e => { contentFilter.sort = e.target.value; renderItems(); };
     if ($("#addItem")) $("#addItem").onclick = () => openItemEditor();
     $$("[data-open]").forEach(b => b.onclick = () => viewItem(b.dataset.open));
+    $$(`[data-like]`).forEach(b => b.onclick = () => toggleLike(b.dataset.like));
     $$("[data-download]").forEach(b => b.onclick = async () => {
       const item = currentItems.find(x => x.id === b.dataset.download);
       if (!item) return;
@@ -394,7 +385,6 @@ async function renderItems() {
         b.disabled = false;
       }
     });
-    $$("[data-bookmark]").forEach(b => b.onclick = () => toggleBookmark(b.dataset.bookmark));
     $$("[data-edit]").forEach(b => b.onclick = () => openItemEditor(b.dataset.edit));
     $$("[data-delete]").forEach(b => b.onclick = () => deleteItem(b.dataset.delete));
   } catch (error) {
@@ -402,55 +392,8 @@ async function renderItems() {
     $("#pageContent").innerHTML = `<div class="empty"><strong>Unable to load content</strong>${safe(error.message)}</div>`;
   }
 }
-async function renderBookmarks() {
-  const container = $("#pageContent");
-  container.innerHTML = `<div class="empty"><strong>Loading...</strong>Please wait.</div>`;
-
-  try {
-    const types = ["homework", "notes", "resources"];
-    const results = await Promise.all(types.map(type => fetchItems(type)));
-    const allItems = results.flat();
-
-    const savedItems = allItems.filter(item => userBookmarks.has(item.id));
-    currentItems = savedItems;
-
-    container.innerHTML = `
-      <div class="section-head">
-        <h1>Bookmarks</h1>
-      </div>
-      ${savedItems.length
-        ? `<div class="item-list">${savedItems.map(item => `
-          <article class="item-card">
-            <h3>${safe(item.title)}</h3>
-            <div class="item-meta">${safe(item.category || "General")} · ${safe(item.owner || "Admin")}</div>
-            <p>${safe(item.description || "")}</p>
-            <div class="item-actions">
-              <button class="small-btn" data-open="${safe(item.id)}">Open</button>
-              <button class="small-btn" data-bookmark="${safe(item.id)}">★ Remove</button>
-            </div>
-          </article>
-        `).join("")}</div>`
-        : `<div class="empty"><strong>No bookmarks yet</strong>Saved materials will appear here.</div>`
-      }
-    `;
-
-    $$("[data-open]").forEach(button => {
-      button.onclick = () => viewItem(button.dataset.open);
-    });
-
-    $$("[data-bookmark]").forEach(button => {
-      button.onclick = () => toggleBookmark(button.dataset.bookmark);
-    });
-
-  } catch (error) {
-    console.error(error);
-    container.innerHTML = `<div class="empty"><strong>Unable to load bookmarks</strong>${safe(error.message)}</div>`;
-  }
-}
-
 function itemCard(item) {
   const mine = item.ownerUid === current.uid || current.role === "admin";
-  const saved = userBookmarks.has(item.id);
   return `<article class="item-card">
     <h3>${safe(item.title)}</h3>
     <div class="item-meta">${safe(item.category || "General")} ${item.courseCode ? `· ${safe(item.courseCode)}` : ""} · ${safe(item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</div>
@@ -458,12 +401,30 @@ function itemCard(item) {
     ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
     <div class="item-actions">
       <button class="small-btn" data-open="${safe(item.id)}">Open</button>
+      <button class="small-btn like-btn" data-like="${safe(item.id)}" aria-pressed="${item.likedByMe ? "true" : "false"}">${item.likedByMe ? "♥ Liked" : "♡ Like"} · ${Number(item.likeCount || 0)}</button>
       ${item.fileId || item.fileUrl ? `<button class="small-btn" data-download="${safe(item.id)}">Download attachment</button>` : ""}
-      <button class="small-btn" data-bookmark="${safe(item.id)}">${saved ? "★ Saved" : "☆ Save"}</button>
       ${mine ? `<button class="small-btn" data-edit="${safe(item.id)}">Edit</button><button class="small-btn" data-delete="${safe(item.id)}">Delete</button>` : ""}
     </div>
   </article>`;
 }
+async function toggleLike(itemId) {
+  const item = currentItems.find(x => x.id === itemId);
+  if (!item || !current) return;
+  const likeRef = doc(db, page, itemId, "likes", current.uid);
+  try {
+    const existing = await getDoc(likeRef);
+    if (existing.exists()) {
+      await deleteDoc(likeRef);
+    } else {
+      await setDoc(likeRef, { userId: current.uid, createdAt: serverTimestamp() });
+    }
+    await renderItems();
+  } catch (error) {
+    console.error("Like update failed:", error);
+    toast(error.message || "Unable to update Like.");
+  }
+}
+
 function openItemEditor(id = null) {
   if (!current) return toast("Please log in first.");
   const item = currentItems.find(x => x.id === id);
@@ -474,9 +435,9 @@ function openItemEditor(id = null) {
       <label>Subject</label><input class="field" name="category" required maxlength="60" value="${safe(item?.category || "")}" placeholder="e.g. Operating Systems">
       <label>Course Code</label><input class="field" name="courseCode" required maxlength="30" value="${safe(item?.courseCode || "")}" placeholder="e.g. DFC10273">
       <label>${t("description")}</label><textarea class="field" name="description" placeholder="Optional — add extra details if needed">${safe(item?.description || "")}</textarea>
-      <label>Attachment (image or PDF, maximum 25 MB)</label>
-      <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf">
-      <p class="tiny muted" id="uploadStatus">${item?.fileName ? `Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it.` : "Optional. Supported: JPG, PNG, WEBP, GIF and PDF."}</p>
+      <label>Attachment (image, PDF, Word or PowerPoint, maximum 25 MB)</label>
+      <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+      <p class="tiny muted" id="uploadStatus">${item?.fileName ? `Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it.` : "Optional. Supported: JPG, PNG, WEBP, GIF, PDF, DOC, DOCX, PPT and PPTX."}</p>
       <button class="primary full" id="saveItemButton" type="submit">${t("save")}</button>
     </form>`);
   $("#itemForm").onsubmit = async e => {
@@ -563,20 +524,6 @@ function viewItem(id) {
       downloadButton.disabled = false;
     }
   };
-}
-async function toggleBookmark(itemId) {
-  const bookmarkId = `${current.uid}_${itemId}`;
-  const ref = doc(db, "bookmarks", bookmarkId);
-  try {
-    if (userBookmarks.has(itemId)) {
-      await deleteDoc(ref);
-      userBookmarks.delete(itemId);
-    } else {
-      await setDoc(ref, { userId: current.uid, itemId, createdAt: serverTimestamp() });
-      userBookmarks.add(itemId);
-    }
-    renderItems();
-  } catch (error) { explainAuthError(error); }
 }
 function confirmDeleteDialog() {
   return new Promise(resolve => {
