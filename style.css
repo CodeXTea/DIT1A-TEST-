@@ -62,12 +62,12 @@
 
 /* Jarak perenggan automatik setiap kali pengguna tekan Enter */
 .user-content {
-  margin: 4px 0;
+  margin: 0px 0;
 }
 
 .user-content .user-para {
   margin-top: 0;
-  margin-bottom: 2px; /* Jarak antara perenggan */
+  margin-bottom: 0px; /* Jarak antara perenggan */
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
