@@ -67,7 +67,7 @@
 
 .user-content .user-para {
   margin-top: 0;
-  margin-bottom: 6px; /* Jarak antara perenggan */
+  margin-bottom: 2px; /* Jarak antara perenggan */
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
