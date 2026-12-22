@@ -91,3 +91,124 @@
 .item-card {
   height: auto;
 }
+
+/* Profile photo and role avatar styling */
+/* DIT STUDY — Profile photo and circular avatar add-on */
+.dit-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 2px solid #48c7ff;
+  background: linear-gradient(135deg, #172b52, #283b70);
+  color: #f2f7ff;
+  font-weight: 800;
+  line-height: 1;
+  vertical-align: middle;
+}
+.dit-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.dit-avatar.avatar-admin {
+  border-color: #b48cff;
+  box-shadow: 0 0 0 2px rgba(180, 140, 255, .16);
+}
+.dit-avatar.avatar-student {
+  border-color: #48c7ff;
+}
+.dit-avatar.avatar-blocked {
+  border-color: #ff647c;
+  filter: saturate(.72);
+}
+.dit-avatar.avatar-fallback {
+  letter-spacing: .02em;
+}
+#avatarBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  overflow: visible;
+}
+.dit-avatar.top-avatar-image {
+  width: 40px;
+  height: 40px;
+}
+.dit-avatar.student-avatar {
+  width: 44px;
+  height: 44px;
+}
+.dit-avatar.profile-avatar-large {
+  width: 88px;
+  height: 88px;
+  font-size: 28px;
+}
+.dit-avatar.leader-avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 14px;
+}
+.dit-avatar.activity-avatar,
+.dit-avatar.item-owner-avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+  margin-right: 8px;
+}
+.profile-hero-photo {
+  align-items: center;
+  gap: 16px;
+}
+.profile-photo-controls {
+  margin: 16px 0 20px;
+  padding: 14px;
+  border: 1px solid var(--line, #27334e);
+  border-radius: 14px;
+  background: rgba(72, 199, 255, .045);
+}
+.profile-photo-controls label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+.profile-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.profile-photo-actions button {
+  flex: 1 1 150px;
+}
+.item-owner-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.activity-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.leader-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .dit-avatar.profile-avatar-large { width: 76px; height: 76px; }
+  .profile-photo-actions { flex-direction: column; }
+  .profile-photo-actions button { width: 100%; }
+}
