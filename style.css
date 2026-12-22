@@ -212,3 +212,26 @@
   .profile-photo-actions { flex-direction: column; }
   .profile-photo-actions button { width: 100%; }
 }
+
+/* Format baris kandungan dengan jarak automatik */
+.item-card .user-content {
+  margin-top: 10px;
+}
+
+.item-card .user-content .user-para {
+  margin: 0 0 12px;
+  line-height: 1.7;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.item-card .user-content .user-para:last-child {
+  margin-bottom: 0;
+}
+
+.item-card .user-content .user-para-empty {
+  min-height: 10px;
+  margin: 0;
+}
