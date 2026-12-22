@@ -60,3 +60,24 @@
   margin-bottom: 0; /* Buang ruang kosong lebihan di bahagian bawah sekali */
 }
 
+/* Jarak perenggan automatik setiap kali pengguna tekan Enter */
+.user-content {
+  margin: 8px 0;
+}
+
+.user-content .user-para {
+  margin-top: 0;
+  margin-bottom: 12px; /* Jarak antara perenggan */
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.user-content .user-para:last-child {
+  margin-bottom: 0;
+}
+
+/* Kekalkan gaya teks kelabu kecil untuk kad aktiviti */
+.activity-main .user-content .user-para {
+  font-size: 12px;
+  color: var(--muted);
+}
