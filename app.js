@@ -296,7 +296,7 @@ function renderNotificationsModal() {
   const unread = currentNotifications.filter(n => n.read !== true).length;
   const body = currentNotifications.length
     ? currentNotifications.map(n => `<div class="notice ${n.read === true ? "" : "unread"}">
-        <b>${safe(n.title || "Notification")}</b><p>${safe(n.body || "")}</p>
+        <b>${safe(n.title || "Notification")}</b><div class="user-content">${formatParagraphs(n.body || "")}</div>
         <div class="notification-foot"><small>${n.createdMs ? new Date(n.createdMs).toLocaleString() : ""}</small>
         ${n.read === true ? `<span class="tiny muted">Read</span>` : `<button class="small-btn" data-read-notification="${safe(n.id)}">Mark as read</button>`}</div>
       </div>`).join("")
@@ -557,7 +557,7 @@ async function renderActivityFeed() {
     feed.innerHTML = activities.length ? activities.map(a => {
       const icon = a.type === "homework" ? "▤" : a.type === "notes" ? "▧" : "↗";
       const date = a.time ? new Intl.DateTimeFormat(bm ? "ms-MY" : "en-MY", { dateStyle:"medium", timeStyle:"short" }).format(new Date(a.time)) : (bm ? "Tarikh tidak tersedia" : "Date unavailable");
-      return `<article class="activity-card"><div class="activity-icon">${icon}</div><div class="activity-main"><div class="activity-meta"><b>${safe(a.name)}</b><span>${bm ? "berkongsi" : "shared"} ${safe(a.type)}</span></div><h3>${safe(a.title)}</h3>${a.courseCode ? `<small>${safe(a.courseCode)}</small>` : ""}<p>${safe(a.description).slice(0,180)}</p><div class="activity-date">${safe(date)}</div></div><button class="secondary activity-open" data-activity-type="${a.type}">${bm ? "Lihat" : "View"} →</button></article>`;
+      return `<article class="activity-card"><div class="activity-icon">${icon}</div><div class="activity-main"><div class="activity-meta"><b>${safe(a.name)}</b><span>${bm ? "berkongsi" : "shared"} ${safe(a.type)}</span></div><h3>${safe(a.title)}</h3>${a.courseCode ? `<small>${safe(a.courseCode)}</small>` : ""}<div class="user-content">${formatParagraphs(String(a.description || "").slice(0, 180))}</div><div class="activity-date">${safe(date)}</div></div><button class="secondary activity-open" data-activity-type="${a.type}">${bm ? "Lihat" : "View"} →</button></article>`;
     }).join("") : `<div class="empty"><strong>${bm ? "Belum ada aktiviti" : "No activity yet"}</strong>${bm ? "Perkongsian awam akan dipaparkan di sini." : "Public contributions will appear here."}</div>`;
     feed.querySelectorAll("[data-activity-type]").forEach(btn => btn.onclick = () => go(btn.dataset.activityType));
   } catch (error) {
@@ -641,7 +641,7 @@ function itemCard(item) {
   return `<article class="item-card">
     <h3>${safe(item.title)}</h3>
     <div class="item-meta">${safe(item.category || "General")} ${item.courseCode ? `· ${safe(item.courseCode)}` : ""} · ${safe(item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</div>
-    <p>${safe(item.description || "")}</p>
+    <div class="user-content">${formatParagraphs(item.description)}</div>
     ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
     <div class="item-actions">
       <button class="small-btn" data-open="${safe(item.id)}">Open</button>
@@ -654,21 +654,15 @@ function itemCard(item) {
 
 // Tukar teks biasa dengan 'Enter' (\n) kepada tag <p> yang selamat daripada XSS
 function formatParagraphs(text) {
-  if (!text) return '';
+  if (!text) return "";
   return String(text)
-    .split(/\r?\n/) // Kesan setiap kali pengguna tekan Enter
+    .split(/\r?\n/)
     .map(line => line.trim())
-    .filter(line => line !== '') // Abaikan baris kosong berlebihan
-    .map(line => {
-      // Elak suntikan kod HTML (XSS)
-      const safeText = line
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-      return `<p class="user-para">${safeText}</p>`;
-    })
-    .join('');
+    .filter(line => line !== "")
+    .map(line => `<p class="user-para">${safe(line)}</p>`)
+    .join("");
 }
+
 
 async function toggleLike(itemId) {
   const item = currentItems.find(x => x.id === itemId);
@@ -782,7 +776,7 @@ async function viewItem(id) {
     : item.fileUrl && /^https?:\/\//i.test(item.fileUrl)
       ? `<p><a href="${safe(item.fileUrl)}" target="_blank" rel="noopener noreferrer">${safe(item.fileName || "Open / Download file")}</a></p>`
       : "";
-  showModal(item.title, `<p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><p>${safe(item.description || "No description.")}</p>${attachment}`);
+  showModal(item.title, `<p class="item-meta">${safe(item.category)} · ${safe(item.owner)}</p><div class="user-content">${formatParagraphs(item.description || "No description.")}</div>${attachment}`);
   const downloadButton = $("#downloadModalAttachment");
   if (downloadButton) downloadButton.onclick = async () => {
     try { downloadButton.disabled = true; await downloadPrivateFile(item.fileId, item.fileName); }
