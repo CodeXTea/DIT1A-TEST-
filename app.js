@@ -57,6 +57,171 @@ async function linkPrivateFile(fileId, collectionName, contentId) {
   if (!response.ok) throw new Error(result.error || `File linking failed (${response.status}).`);
 }
 
+/* DIT STUDY PROFILE PHOTO + AVATAR SYSTEM */
+const publicProfileCache = new Map();
+const profilePhotoUrls = new Map();
+
+function avatarRoleClass(profile = {}) {
+  if (profile.isBlocked === true || profile.status === "blocked") return "avatar-blocked";
+  return profile.role === "admin" ? "avatar-admin" : "avatar-student";
+}
+
+function avatarMarkup(profile = {}, fallback = "S", className = "student-avatar") {
+  const name = profile.displayName || profile.username || fallback || "Student";
+  const photoUrl = profile.photoFileId ? profilePhotoUrls.get(profile.photoFileId) : "";
+  const roleClass = avatarRoleClass(profile);
+  if (photoUrl) {
+    return `<span class="dit-avatar ${safe(className)} ${roleClass}"><img src="${safe(photoUrl)}" alt="${safe(name)}" loading="lazy"></span>`;
+  }
+  const initial = safe(String(name).trim().charAt(0).toUpperCase() || fallback || "S");
+  return `<span class="dit-avatar ${safe(className)} avatar-fallback ${roleClass}" aria-label="${safe(name)}">${initial}</span>`;
+}
+
+function renderTopAvatar() {
+  const button = $("#avatarBtn");
+  if (!button || !current) return;
+  button.innerHTML = avatarMarkup(current, "S", "top-avatar-image");
+  button.title = current.displayName || current.username || "Profile";
+  button.setAttribute("aria-label", `Profile: ${button.title}`);
+}
+
+async function getProfilePhotoUrl(fileId) {
+  if (!fileId) return "";
+  if (profilePhotoUrls.has(fileId)) return profilePhotoUrls.get(fileId);
+  const response = await workerRequest(`/profile-photos/${encodeURIComponent(fileId)}`);
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    throw new Error(result.error || "Unable to load profile picture.");
+  }
+  const blob = await response.blob();
+  if (!blob.type.startsWith("image/")) throw new Error("Profile file is not a valid image.");
+  const objectUrl = URL.createObjectURL(blob);
+  profilePhotoUrls.set(fileId, objectUrl);
+  return objectUrl;
+}
+
+function clearProfilePhotoCache(fileId) {
+  if (!fileId || !profilePhotoUrls.has(fileId)) return;
+  URL.revokeObjectURL(profilePhotoUrls.get(fileId));
+  profilePhotoUrls.delete(fileId);
+}
+
+async function prepareProfilePhotos(profiles) {
+  const unique = [...new Map((profiles || []).filter(Boolean).map(p => [p.uid || p.id || p.photoFileId, p])).values()];
+  await Promise.all(unique.map(async profile => {
+    if (!profile?.photoFileId) return;
+    try { await getProfilePhotoUrl(profile.photoFileId); }
+    catch (error) { console.warn("Profile photo could not be loaded:", error); }
+  }));
+}
+
+async function loadPublicProfile(uid) {
+  if (publicProfileCache.has(uid)) return publicProfileCache.get(uid);
+  const snap = await getDoc(doc(db, "publicProfiles", uid));
+  const profile = snap.exists() ? { uid, ...snap.data() } : { uid, username: "Student", displayName: "Student", photoFileId: "" };
+  publicProfileCache.set(uid, profile);
+  return profile;
+}
+
+async function saveProfilePhoto(file) {
+  if (!current || !file) return;
+  const allowed = ["image/jpeg", "image/png", "image/webp"];
+  if (!allowed.includes(file.type)) return toast("Pilih gambar JPG, PNG atau WEBP sahaja.");
+  if (file.size > 5 * 1024 * 1024) return toast("Saiz gambar maksimum ialah 5 MB.");
+  const button = $("#saveProfilePhotoBtn");
+  const status = $("#profilePhotoStatus");
+  if (button) button.disabled = true;
+  if (status) status.textContent = "Memuat naik gambar...";
+  const previousId = current.photoFileId || "";
+  let uploaded = null;
+  try {
+    uploaded = await uploadProfilePhotoFile(file);
+    await setDoc(doc(db, "publicProfiles", current.uid), {
+      uid: current.uid,
+      username: current.username,
+      displayName: current.displayName || current.username,
+      photoFileId: uploaded.file_id,
+      role: current.role,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    current.photoFileId = uploaded.file_id;
+    const cached = publicProfileCache.get(current.uid) || {};
+    publicProfileCache.set(current.uid, { ...cached, uid: current.uid, username: current.username, displayName: current.displayName, photoFileId: uploaded.file_id, role: current.role });
+    clearProfilePhotoCache(previousId);
+    await getProfilePhotoUrl(uploaded.file_id);
+    renderTopAvatar();
+    if (previousId && previousId !== uploaded.file_id) {
+      try { await deleteProfilePhotoFile(previousId); } catch (cleanupError) { console.warn("Old profile photo cleanup failed:", cleanupError); }
+    }
+    openProfile();
+    toast("Gambar profil berjaya dikemas kini.");
+  } catch (error) {
+    if (uploaded?.file_id) {
+      try {
+        await setDoc(doc(db, "publicProfiles", current.uid), {
+          uid: current.uid,
+          username: current.username,
+          displayName: current.displayName || current.username,
+          photoFileId: previousId,
+          role: current.role,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      } catch (restoreError) { console.warn("Could not restore previous profile photo reference:", restoreError); }
+      try { await deleteProfilePhotoFile(uploaded.file_id); } catch {}
+    }
+    if (status) status.textContent = error.message || "Muat naik gagal.";
+    toast(error.message || "Tidak dapat menyimpan gambar profil.");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function removeProfilePhoto() {
+  if (!current?.photoFileId) return;
+  if (!confirm("Buang gambar profil dan gunakan avatar huruf semula?")) return;
+  const oldId = current.photoFileId;
+  const button = $("#removeProfilePhotoBtn");
+  if (button) button.disabled = true;
+  try {
+    await setDoc(doc(db, "publicProfiles", current.uid), {
+      uid: current.uid,
+      username: current.username,
+      displayName: current.displayName || current.username,
+      photoFileId: "",
+      role: current.role,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    current.photoFileId = "";
+    const cached = publicProfileCache.get(current.uid) || {};
+    publicProfileCache.set(current.uid, { ...cached, uid: current.uid, username: current.username, displayName: current.displayName, photoFileId: "", role: current.role });
+    clearProfilePhotoCache(oldId);
+    renderTopAvatar();
+    try { await deleteProfilePhotoFile(oldId); } catch (cleanupError) { console.warn("Profile photo file cleanup failed:", cleanupError); }
+    openProfile();
+    toast("Gambar profil telah dibuang.");
+  } catch (error) {
+    toast(error.message || "Tidak dapat membuang gambar profil.");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function uploadProfilePhotoFile(file) {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await workerRequest("/profile-photos", { method: "POST", body: form });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `Profile photo upload failed (${response.status}).`);
+  return result;
+}
+
+async function deleteProfilePhotoFile(fileId) {
+  if (!fileId) return;
+  const response = await workerRequest(`/profile-photos/${encodeURIComponent(fileId)}`, { method: "DELETE" });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `Profile photo deletion failed (${response.status}).`);
+}
+
 async function deletePrivateFile(fileId) {
   if (!fileId) return;
   const response = await workerRequest(`/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
@@ -249,14 +414,23 @@ async function loadProfile(user) {
     getDoc(doc(db, "publicProfiles", user.uid))
   ]);
   const publicData = publicSnap.exists() ? publicSnap.data() : {};
-  return {
-    uid: user.uid, username, displayName: data.displayName || username,
+  const profile = {
+    uid: user.uid, username, displayName: publicData.displayName || data.displayName || username,
     role: adminSnap.exists() ? "admin" : "student",
     isBlocked: data.isBlocked === true,
     blockReason: data.blockReason || "",
     createdAt: data.createdAt || null,
     photoFileId: publicData.photoFileId || ""
   };
+  if (!publicSnap.exists() || publicData.role !== profile.role) {
+    await setDoc(doc(db, "publicProfiles", user.uid), {
+      uid: user.uid, username, displayName: profile.displayName,
+      photoFileId: profile.photoFileId, role: profile.role,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+  }
+  publicProfileCache.set(user.uid, profile);
+  return profile;
 }
 
 function updateNotificationBadge() {
@@ -345,8 +519,10 @@ onAuthStateChanged(auth, async user => {
     subscribeNotifications(user.uid);
     $("#authView").classList.add("hidden");
     $("#appView").classList.remove("hidden");
-    $("#avatarBtn").textContent = (current.displayName || current.username)[0].toUpperCase();
-    $("#avatarBtn").title = current.displayName;
+    renderTopAvatar();
+    if (current.photoFileId) {
+      getProfilePhotoUrl(current.photoFileId).then(renderTopAvatar).catch(error => console.warn("Header photo unavailable:", error));
+    }
     $("#adminAction").classList.toggle("hidden", current.role !== "admin");
     render();
   } catch (error) {
@@ -356,6 +532,9 @@ onAuthStateChanged(auth, async user => {
 });
 
 async function logout() {
+  for (const url of profilePhotoUrls.values()) URL.revokeObjectURL(url);
+  profilePhotoUrls.clear();
+  publicProfileCache.clear();
   await signOut(auth);
   $("#profileMenu").classList.add("hidden");
   $("#authForm").reset();
@@ -454,10 +633,14 @@ async function renderLeaderboard() {
       return {
         uid,
         name: profile.displayName || profile.username || names.get(uid) || "Student",
+        username: profile.username || "student",
+        photoFileId: profile.photoFileId || "",
+        role: profile.role || (uid === current.uid ? current.role : "student"),
         score: totals.get(uid) || 0
       };
     }).sort((a,b) => b.score - a.score || a.name.localeCompare(b.name));
 
+    await prepareProfilePhotos(rows);
     const ranked = rows.map((row, i) => ({...row, rank:i + 1}));
     const top = ranked.slice(0, 50);
     const mine = ranked.find(row => row.uid === current.uid);
@@ -470,7 +653,7 @@ async function renderLeaderboard() {
         ${top.length ? top.map(row => `
           <div class="leaderboard-row ${row.uid === current.uid ? "is-me" : ""}">
             <div class="leader-rank">${row.rank <= 3 ? ["🥇","🥈","🥉"][row.rank - 1] : `#${row.rank}`}</div>
-            <div class="leader-person"><span class="leader-avatar">${safe((row.name || "S").charAt(0).toUpperCase())}</span><span>${safe(row.name)}${row.uid === current.uid ? ` <small>(You)</small>` : ""}</span></div>
+            <div class="leader-person">${avatarMarkup(row, "S", "leader-avatar")}<span>${safe(row.name)}${row.uid === current.uid ? ` <small>(You)</small>` : ""}</span></div>
             <strong class="leader-score">♥ ${row.score}</strong>
           </div>`).join("") : `<div class="empty"><strong>Belum ada markah</strong>Like yang diterima akan dipaparkan di sini.</div>`}
       </div>
@@ -496,15 +679,16 @@ async function renderStudentDirectory() {
       <div class="toolbar directory-toolbar"><input id="studentSearch" type="search" placeholder="${prefs.lang === "bm" ? "Cari nama atau username..." : "Search name or username..."}" aria-label="Cari pelajar"></div>
       <div id="studentGrid" class="student-grid"></div>`;
 
+    await prepareProfilePhotos(students);
     const grid = $("#studentGrid");
     const draw = () => {
       const q = $("#studentSearch").value.trim().toLocaleLowerCase();
       const filtered = students.filter(p => `${p.displayName || ""} ${p.username || ""}`.toLocaleLowerCase().includes(q));
       grid.innerHTML = filtered.length ? filtered.map(p => {
         const name = p.displayName || p.username || "Student";
-        const initial = safe(name.trim().charAt(0).toUpperCase() || "S");
+        const profile = { ...p, role: p.role || (p.uid === current.uid ? current.role : "student") };
         return `<button type="button" class="student-card" data-student-uid="${safe(p.uid)}">
-          <span class="student-avatar">${initial}</span>
+          ${avatarMarkup(profile, "S", "student-avatar")}
           <span class="student-card-info"><b>${safe(name)}</b><small>@${safe(p.username || "student")}</small></span>
           <span class="student-card-arrow">›</span>
         </button>`;
@@ -521,14 +705,15 @@ async function renderStudentDirectory() {
   }
 }
 
-function openStudentPublicProfile(uid, students) {
+async function openStudentPublicProfile(uid, students) {
   const profile = students.find(p => p.uid === uid);
   if (!profile) return;
   const name = profile.displayName || profile.username || "Student";
-  const initial = safe(name.trim().charAt(0).toUpperCase() || "S");
+  profile.role = profile.role || (uid === current.uid ? current.role : "student");
+  if (profile.photoFileId) { try { await getProfilePhotoUrl(profile.photoFileId); } catch (error) { console.warn(error); } }
   showModal("Student Profile", `
     <div class="profile-hero">
-      <div class="profile-avatar-large">${initial}</div>
+      ${avatarMarkup(profile, "S", "profile-avatar-large")}
       <div><h3>${safe(name)}</h3><p class="muted">${uid === current.uid ? "Your public profile" : "DIT STUDY student"}</p></div>
     </div>
     <div class="public-profile-details">
@@ -550,7 +735,8 @@ async function renderActivityFeed() {
       getDocs(collection(db, "publicProfiles")),
       ...types.map(type => getDocs(collection(db, type)))
     ]);
-    const profiles = new Map(profileSnap.docs.map(d => [d.id, d.data()]));
+    const profiles = new Map(profileSnap.docs.map(d => [d.id, { uid:d.id, ...d.data() }]));
+    await prepareProfilePhotos([...profiles.values()]);
     let activities = [];
     contentSnaps.forEach((snap, index) => snap.forEach(d => {
       const item = d.data();
@@ -560,7 +746,7 @@ async function renderActivityFeed() {
       const createdAtMs = item.createdAt?.toMillis?.()
         || (item.createdAt instanceof Date ? item.createdAt.getTime() : 0)
         || Number(item.createdMs || 0);
-      activities.push({ id:d.id, type:types[index], uid, title:item.title || (bm ? "Tanpa tajuk" : "Untitled"), description:item.description || "", courseCode:item.courseCode || "", name:profile.displayName || profile.username || item.ownerName || (bm ? "Pelajar" : "Student"), username:profile.username || "", time:createdAtMs });
+      activities.push({ id:d.id, type:types[index], uid, title:item.title || (bm ? "Tanpa tajuk" : "Untitled"), description:item.description || "", courseCode:item.courseCode || "", name:profile.displayName || profile.username || item.ownerName || (bm ? "Pelajar" : "Student"), username:profile.username || "", photoFileId:profile.photoFileId || "", role:profile.role || "student", time:createdAtMs });
     }));
     activities.sort((a,b) => b.time-a.time);
     activities = activities.slice(0,60);
@@ -569,7 +755,7 @@ async function renderActivityFeed() {
     feed.innerHTML = activities.length ? activities.map(a => {
       const icon = a.type === "homework" ? "▤" : a.type === "notes" ? "▧" : "↗";
       const date = a.time ? new Intl.DateTimeFormat(bm ? "ms-MY" : "en-MY", { dateStyle:"medium", timeStyle:"short" }).format(new Date(a.time)) : (bm ? "Tarikh tidak tersedia" : "Date unavailable");
-      return `<article class="activity-card"><div class="activity-icon">${icon}</div><div class="activity-main"><div class="activity-meta"><b>${safe(a.name)}</b><span>${bm ? "berkongsi" : "shared"} ${safe(a.type)}</span></div><h3>${safe(a.title)}</h3>${a.courseCode ? `<small>${safe(a.courseCode)}</small>` : ""}<p>${safe(a.description).slice(0,180)}</p><div class="activity-date">${safe(date)}</div></div><button class="secondary activity-open" data-activity-type="${a.type}">${bm ? "Lihat" : "View"} →</button></article>`;
+      return `<article class="activity-card"><div class="activity-icon">${icon}</div><div class="activity-main"><div class="activity-meta">${avatarMarkup(a, "S", "activity-avatar")}<b>${safe(a.name)}</b><span>${bm ? "berkongsi" : "shared"} ${safe(a.type)}</span></div><h3>${safe(a.title)}</h3>${a.courseCode ? `<small>${safe(a.courseCode)}</small>` : ""}<p>${safe(a.description).slice(0,180)}</p><div class="activity-date">${safe(date)}</div></div><button class="secondary activity-open" data-activity-type="${a.type}">${bm ? "Lihat" : "View"} →</button></article>`;
     }).join("") : `<div class="empty"><strong>${bm ? "Belum ada aktiviti" : "No activity yet"}</strong>${bm ? "Perkongsian awam akan dipaparkan di sini." : "Public contributions will appear here."}</div>`;
     feed.querySelectorAll("[data-activity-type]").forEach(btn => btn.onclick = () => go(btn.dataset.activityType));
   } catch (error) {
@@ -589,6 +775,8 @@ async function renderItems() {
   $("#pageContent").innerHTML = `<div class="empty"><strong>Loading...</strong>Please wait.</div>`;
   try {
     let items = await fetchItems(type);
+    const ownerProfiles = await Promise.all([...new Set(items.map(item => item.ownerUid).filter(Boolean))].map(loadPublicProfile));
+    await prepareProfilePhotos(ownerProfiles);
     // Like state is stored per user in a nested collection. A fixed document ID
     // (the user's UID) prevents duplicate likes from the same account.
     items = await Promise.all(items.map(async item => {
@@ -650,9 +838,10 @@ async function renderItems() {
 }
 function itemCard(item) {
   const mine = item.ownerUid === current.uid || current.role === "admin";
+  const ownerProfile = publicProfileCache.get(item.ownerUid) || { displayName:item.owner || "Admin", username:"student", role:item.ownerUid === current.uid ? current.role : "student" };
   return `<article class="item-card">
     <h3>${safe(item.title)}</h3>
-    <div class="item-meta">${safe(item.category || "General")} ${item.courseCode ? `· ${safe(item.courseCode)}` : ""} · ${safe(item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</div>
+    <div class="item-meta item-owner-meta">${avatarMarkup(ownerProfile, "S", "item-owner-avatar")}<span>${safe(ownerProfile.displayName || item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</span></div>
     <p>${safe(item.description || "")}</p>
     ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
     <div class="item-actions">
@@ -698,7 +887,7 @@ function openItemEditor(id = null) {
       <label>Course Code</label><input class="field" name="courseCode" required maxlength="30" value="${safe(item?.courseCode || "")}" placeholder="e.g. DFC10273">
       <label>${t("description")}</label><textarea class="field" name="description" placeholder="Optional — add extra details if needed">${safe(item?.description || "")}</textarea>
       <label>Attachment (image, PDF, Word or PowerPoint, maximum 25 MB)</label>
-      <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+      <input class="field" type="file" name="attachment" accept="image/jpeg,image/png,image/webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">
       <p class="tiny muted" id="uploadStatus">${item?.fileName ? `Current attachment: ${safe(item.fileName)}. Choose a new file only to replace it.` : "Optional. Supported: JPG, PNG, WEBP, GIF, PDF, DOC, DOCX, PPT and PPTX."}</p>
       <button class="primary full" id="saveItemButton" type="submit">${t("save")}</button>
     </form>`);
@@ -857,11 +1046,21 @@ async function openAnnouncements() {
 }
 
 function openProfile() {
-  const initial = safe((current.displayName || current.username || "S").trim().charAt(0).toUpperCase());
+  const profile = { ...current, role: current.role };
+  const photo = avatarMarkup(profile, "S", "profile-avatar-large");
   showModal(t("profile"), `
-    <div class="profile-hero">
-      <div class="profile-avatar-large">${initial}</div>
+    <div class="profile-hero profile-hero-photo">
+      ${photo}
       <div><h3>${safe(current.displayName || current.username)}</h3><p class="muted">${current.role === "admin" ? "Administrator" : "Student"}</p></div>
+    </div>
+    <div class="profile-photo-controls">
+      <label for="profilePhotoInput">Gambar profil</label>
+      <input class="field" id="profilePhotoInput" type="file" accept="image/jpeg,image/png,image/webp">
+      <p class="tiny muted" id="profilePhotoStatus">JPG, PNG atau WEBP · Maksimum 5 MB.</p>
+      <div class="profile-photo-actions">
+        <button class="primary" type="button" id="saveProfilePhotoBtn">Muat naik / Tukar gambar</button>
+        ${current.photoFileId ? `<button class="secondary" type="button" id="removeProfilePhotoBtn">Buang gambar</button>` : ""}
+      </div>
     </div>
     <form id="displayNameForm">
       <label for="profileDisplayName">Display Name</label>
@@ -871,9 +1070,14 @@ function openProfile() {
       <input class="field" value="${safe(current.username)}" readonly>
       <button class="primary full" type="submit">Save Profile</button>
     </form>
-    <div class="profile-photo-note"><b>Profile photo</b><p class="tiny muted">Photo upload, crop and zoom will be enabled after the secure shared-image endpoint is added to the Worker. Your current default avatar remains active.</p></div>
   `);
   $("#displayNameForm").onsubmit = saveDisplayName;
+  $("#saveProfilePhotoBtn").onclick = () => {
+    const file = $("#profilePhotoInput").files?.[0];
+    if (!file) return toast("Pilih gambar terlebih dahulu.");
+    saveProfilePhoto(file);
+  };
+  if ($("#removeProfilePhotoBtn")) $("#removeProfilePhotoBtn").onclick = removeProfilePhoto;
 }
 
 async function saveDisplayName(event) {
@@ -908,12 +1112,14 @@ async function saveDisplayName(event) {
         username: current.username,
         displayName,
         photoFileId: current.photoFileId || "",
+        role: current.role,
         updatedAt: serverTimestamp()
       }, { merge: true });
     });
     current.displayName = displayName;
-    $("#avatarBtn").textContent = displayName.charAt(0).toUpperCase();
-    $("#avatarBtn").title = displayName;
+    const cachedProfile = publicProfileCache.get(current.uid) || {};
+    publicProfileCache.set(current.uid, { ...cachedProfile, uid:current.uid, username:current.username, displayName, photoFileId:current.photoFileId || "", role:current.role });
+    renderTopAvatar();
     closeModal();
     toast("Profile updated!");
   } catch (error) {
