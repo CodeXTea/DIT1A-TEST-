@@ -85,6 +85,7 @@
 /* Pastikan ketinggian kotak mengikut kandungan teks */
 .item-list {
   align-items: start;
+  grid-auto-rows: max-content;
 }
 
 .item-card {
