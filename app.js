@@ -842,7 +842,13 @@ function itemCard(item) {
   return `<article class="item-card">
     <h3>${safe(item.title)}</h3>
     <div class="item-meta item-owner-meta">${avatarMarkup(ownerProfile, "S", "item-owner-avatar")}<span>${safe(ownerProfile.displayName || item.owner || "Admin")} · ${item.createdMs ? new Date(item.createdMs).toLocaleDateString() : ""}</span></div>
-    <p>${safe(item.description || "")}</p>
+    <div class="user-content">
+  ${(item.description || "").split(/\r?\n/).map(line =>
+    line.trim()
+      ? `<p class="user-para">${safe(line)}</p>`
+      : `<div class="user-para user-para-empty"></div>`
+  ).join("")}
+</div>
     ${item.fileName ? `<div class="item-meta">Attachment: ${safe(item.fileName)}</div>` : ""}
     <div class="item-actions">
       <button class="small-btn" data-open="${safe(item.id)}">Open</button>
