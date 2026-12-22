@@ -81,3 +81,12 @@
   font-size: 12px;
   color: var(--muted);
 }
+
+/* Pastikan ketinggian kotak mengikut kandungan teks */
+.item-list {
+  align-items: start;
+}
+
+.item-card {
+  height: auto;
+}
