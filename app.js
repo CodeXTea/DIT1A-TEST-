@@ -651,6 +651,25 @@ function itemCard(item) {
     </div>
   </article>`;
 }
+
+// Tukar teks biasa dengan 'Enter' (\n) kepada tag <p> yang selamat daripada XSS
+function formatParagraphs(text) {
+  if (!text) return '';
+  return String(text)
+    .split(/\r?\n/) // Kesan setiap kali pengguna tekan Enter
+    .map(line => line.trim())
+    .filter(line => line !== '') // Abaikan baris kosong berlebihan
+    .map(line => {
+      // Elak suntikan kod HTML (XSS)
+      const safeText = line
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      return `<p class="user-para">${safeText}</p>`;
+    })
+    .join('');
+}
+
 async function toggleLike(itemId) {
   const item = currentItems.find(x => x.id === itemId);
   if (!item || !current) return;
